@@ -1,0 +1,22 @@
+{
+  "name": "sipa-app",
+  "version": "0.2.0",
+  "description": "SIPA - pencatatan & penomoran resmi kantor (LAN)",
+  "scripts": {
+    "vendor": "node scripts/vendor.mjs",
+    "build": "node build.mjs",
+    "test": "node tests/run.mjs",
+    "test:exe": "node tests/run.mjs --exe",
+    "start": "node src/main.js --portable"
+  },
+  "license": "UNLICENSED",
+  "dependencies": {
+    "qrcode": "^1.5.4"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "postject": "^1.0.0-alpha.6",
+    "resedit": "^3.1.1"
+  },
+  "private": true
+}

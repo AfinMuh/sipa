@@ -1,0 +1,79 @@
+# Build SIPA.exe di Windows, jalankan uji E2E terhadap exe, dan (untuk tag v*) terbitkan ke GitHub Releases.
+# Rilis baru: samakan versi di package.json & src/util.js, commit, lalu:  git tag v0.2.0 && git push origin v0.2.0
+# Aplikasi mengambil update dari rilis terbaru: Pengaturan -> Update aplikasi (aset harus bernama SIPA.exe).
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Pasang dependensi
+        run: |
+          npm ci
+          python -m pip install --quiet playwright openpyxl
+          python -m playwright install chromium
+
+      - name: Cek versi tag = versi aplikasi
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          v=$(node -p "require('./package.json').version")
+          if [ "v$v" != "$GITHUB_REF_NAME" ]; then echo "Tag $GITHUB_REF_NAME beda dengan package.json ($v)"; exit 1; fi
+
+      - name: Unduh node.exe 22.23.5 & WebView2
+        run: npm run vendor
+
+      - name: Build SIPA.exe
+        run: npm run build
+
+      - name: Uji E2E (kode sumber)
+        env: { SIPA_PYTHON: python }
+        run: npm test
+
+      - name: Uji E2E (SIPA.exe)
+        env: { SIPA_PYTHON: python }
+        run: npm run test:exe
+
+      - name: SHA-256
+        shell: bash
+        run: cd dist && sha256sum SIPA.exe > SHA256SUMS.txt && cat SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SIPA-exe
+          path: |
+            dist/SIPA.exe
+            dist/SHA256SUMS.txt
+          retention-days: 14
+
+      - name: Terbitkan rilis
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pre=""; case "$GITHUB_REF_NAME" in *-*) pre="--prerelease";; esac
+          gh release create "$GITHUB_REF_NAME" dist/SIPA.exe dist/SHA256SUMS.txt \
+            --title "SIPA ${GITHUB_REF_NAME#v}" --generate-notes $pre

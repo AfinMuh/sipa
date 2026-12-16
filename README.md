@@ -1,0 +1,116 @@
+# SIPA
+
+Aplikasi pencatatan & penomoran untuk satu kantor, berjalan di jaringan lokal (LAN), tanpa internet.
+Satu file `SIPA.exe`: installer, server, dan jendela aplikasi.
+
+## Download
+
+**[⬇ Download SIPA.exe versi terbaru](https://github.com/AfinMuh/sipa/releases/latest/download/SIPA.exe)**
+· semua versi & catatan rilis: [Releases](https://github.com/AfinMuh/sipa/releases)
+
+Setiap rilis menyertakan `SHA256SUMS.txt`. Cek file unduhan (PowerShell): `Get-FileHash .\SIPA.exe`.
+Butuh Windows 10/11 64-bit. Komputer lain cukup memakai browser.
+
+## Cara pakai (di kantor)
+
+1. Salin `SIPA.exe` ke komputer server (PC A), dobel-klik.
+2. Windows akan menampilkan **"Windows protected your PC"** (exe belum ditandatangani) → klik **More info → Run anyway**.
+3. Jendela instalasi berjalan sendiri. Saat muncul pertanyaan izin Windows (UAC) → **Yes**.
+   Ini untuk membuka firewall agar PC lain bisa mengakses.
+4. Jendela **SIPA** terbuka sendiri → isi **Setup** (nama kantor + akun admin). Selanjutnya buka SIPA dari ikon **SIPA** di Desktop.
+   Saat jendela SIPA ditutup muncul pertanyaan: **Ya** = tutup jendela saja (server tetap jalan, PC lain tetap bisa mengakses),
+   **Tidak** = matikan server juga. Server juga bisa dimatikan dari **Pengaturan → Matikan server**.
+5. PC B/C/D: buka browser, ketik alamat di menu **Cara Akses** (mis. `http://192.168.1.10:3000`).
+
+Yang dilakukan instalasi otomatis:
+- Salin ke `%LOCALAPPDATA%\SIPA\app\SIPA.exe`
+- Jendela aplikasi SIPA (`SIPA-UI.exe`, memakai Microsoft Edge WebView2 bawaan Windows)
+- Shortcut Desktop + Start Menu + server menyala otomatis (tanpa jendela) saat login Windows
+- Firewall: buka port 3000 (petugas) & 3001 (form publik)
+- Matikan sleep saat dicolok listrik
+
+Data: `%LOCALAPPDATA%\SIPA\data\sipa.db` · Backup harian: `Documents\SIPA_Backup` · Log: `%LOCALAPPDATA%\SIPA\data\sipa.log`
+
+### Update
+
+- **Dari aplikasi (disarankan):** di komputer server buka **Pengaturan → Update aplikasi → Cek update**.
+  Bila ada versi baru: **Unduh update** → **Pasang update**. SIPA mengunduh `SIPA.exe` dari rilis GitHub,
+  mencocokkan ukuran & SHA-256, membuat backup, lalu menjalankan installer (pilih **Yes** pada izin Windows).
+  Butuh internet di komputer server saat itu saja; pemakaian sehari-hari tetap tanpa internet.
+- **Manual / tanpa internet:** unduh `SIPA.exe` terbaru di komputer lain, salin ke komputer server, dobel-klik.
+  SIPA lama dihentikan otomatis, diganti, dinyalakan lagi.
+
+Data tidak berubah saat update. 
+Hapus: `SIPA.exe --uninstall` → SIPA dihentikan, shortcut & firewall dihapus, setelan sleep dikembalikan, aplikasi terhapus (data & backup tidak dihapus).
+
+## Port
+
+| Port | Untuk | Isi |
+|---|---|---|
+| 3000 | Petugas (PC & HP petugas) | Login, semua menu |
+| 3001 | Pengunjung (HP via QR) | Hanya form publik — halaman admin & data tidak bisa dibuka |
+
+## Fitur
+
+- Setup wizard (hanya dari PC server), login, 3 peran (Admin / Operator / Viewer)
+- Form builder 12 tipe field termasuk pilihan ganda (multi jawaban) & skala, 5 template siap pakai
+- Penomoran resmi per form: format bebas `{KODE}/{NO}/{ROMAWI}/{THN}`, reset tahunan/bulanan — **tidak dobel** (diuji 25 simpan serentak)
+- Form publik + poster QR A4 (QR WiFi + QR form), kode pendaftaran, Kotak Masuk → Proses (dapat nomor) / Tolak
+- Data salah **dibatalkan, bukan dihapus** — nomor tetap; ubah isian tercatat di riwayat
+- Rekap bulanan (per form, per hari, per petugas), ringkasan grafik per pertanyaan
+- Export Excel (.xlsx) per form & rekap, cetak bukti pencatatan
+- Backup otomatis harian + manual + folder kedua (flashdisk/jaringan) + restore 1 klik
+- Log aktivitas, halaman Panduan & Cara Akses di dalam aplikasi
+- Chat antar petugas: grup "Semua Petugas", pesan langsung, grup dengan anggota pilihan
+- Semua teks poster QR & bukti pencatatan bisa diubah (bawaan kantor + per form)
+- Update dari GitHub Releases langsung dari aplikasi
+- Keamanan: password scrypt, kunci login 5x salah/15 menit, CSRF, rate limit & honeypot form publik, persetujuan data (UU PDP)
+
+## Belum ada (sengaja, tahap berikutnya)
+
+- Lisensi & aktivasi
+- Upload foto/file di form, mode kiosk, logika kondisional
+- Tanda tangan kode (code signing) → menghilangkan peringatan SmartScreen
+
+## Rilis (untuk pengembang)
+
+1. Samakan versi di `package.json` dan `src/util.js` (`VERSION`), mis. `0.3.0`. `npm run build` menolak bila beda.
+2. Commit & push ke `main`. GitHub Actions (`.github/workflows/build.yml`) membangun `SIPA.exe` di Windows dan menjalankan uji E2E.
+3. Buat tag: `git tag v0.3.0` lalu `git push origin v0.3.0`. Actions membangun, menguji, lalu menerbitkan
+   Release berisi `SIPA.exe` + `SHA256SUMS.txt`. Tag dengan akhiran (`v0.3.0-beta`) jadi pra-rilis.
+4. SIPA di kantor melihat versi baru lewat **Pengaturan → Update aplikasi** (memakai rilis terbaru non-pra-rilis).
+
+## Build ulang
+
+Butuh Node **22.23.5** persis (harus sama dengan `node.exe` Windows yang disuntik).
+
+```
+npm install
+npm run vendor
+npm run build
+npm test            # atau: npm run test:exe (menguji dist/SIPA.exe)
+```
+Hasil: `dist/SIPA.exe` (Windows) dan, bila build di Linux, `dist/sipa-linux` (untuk uji).
+Di Windows Node host versi apa pun boleh; di Linux harus Node 22.23.5.
+
+Uji di Linux tanpa instalasi:
+```
+SIPA_HOME=/tmp/sipa SIPA_BACKUP_DIR=/tmp/sipa/backup ./dist/sipa-linux
+```
+
+## Struktur kode
+
+| File | Isi |
+|---|---|
+| `src/main.js` | Titik masuk: mode installer / server tersembunyi (`--serve`) / portable |
+| `ui/SipaApp.cs` | Jendela aplikasi SIPA di PC master (C# + WebView2) |
+| `src/install.js` | Instalasi Windows (salin, shortcut, firewall via UAC), update, uninstall |
+| `src/db.js` | SQLite bawaan Node (`node:sqlite`), skema, transaksi `BEGIN IMMEDIATE` |
+| `src/forms.js` | Form, validasi, penomoran, pencatatan, kotak masuk, rekap, export |
+| `src/routes-admin.js` | Semua halaman petugas (port 3000) |
+| `src/routes-public.js` | Form publik (port 3001) |
+| `src/ui.js` | CSS, JS klien (form builder), layout, render field |
+| `src/print.js` | Poster QR A4 & bukti pencatatan |
+| `src/xlsx.js` | Penulis .xlsx tanpa dependensi |
+| `src/backup.js` | Backup harian, manual, restore |
+| `src/auth.js` | Password, sesi, peran, batas login |
