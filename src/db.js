@@ -5,6 +5,36 @@ const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 const { now } = require('./util');
 
+// Tabel records dipakai juga oleh migrasi (SQLite tidak bisa mengubah CHECK tanpa membangun ulang tabel)
+// Status: baru (isian publik) -> menunggu (perlu persetujuan) -> tercatat (dapat nomor) / ditolak; tercatat -> batal
+const RECORDS_DDL = (name) => `CREATE TABLE IF NOT EXISTS ${name} (
+  id INTEGER PRIMARY KEY,
+  form_id INTEGER NOT NULL REFERENCES forms(id),
+  source TEXT NOT NULL CHECK (source IN ('internal','publik')),
+  status TEXT NOT NULL CHECK (status IN ('baru','menunggu','tercatat','ditolak','batal')),
+  reg_code TEXT,
+  record_number TEXT,
+  answers_json TEXT NOT NULL,
+  created_by INTEGER REFERENCES users(id),
+  device_id TEXT,
+  ip_address TEXT,
+  user_agent TEXT,
+  consent_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  processed_by INTEGER REFERENCES users(id),
+  processed_at TEXT,
+  note TEXT,
+  reject_reason TEXT,
+  void_reason TEXT,
+  voided_by INTEGER REFERENCES users(id),
+  voided_at TEXT,
+  approval_by INTEGER REFERENCES users(id),
+  approval_for INTEGER REFERENCES users(id),
+  approval_at TEXT,
+  approval_note TEXT
+);`;
+
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY, value TEXT NOT NULL
@@ -44,6 +74,8 @@ CREATE TABLE IF NOT EXISTS forms (
   close_at TEXT,
   max_responses INTEGER,
   one_per_device INTEGER NOT NULL DEFAULT 0,
+  approval INTEGER NOT NULL DEFAULT 0,
+  approvers_json TEXT,
   created_by INTEGER,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
@@ -69,29 +101,7 @@ CREATE INDEX IF NOT EXISTS idx_fields_form ON form_fields(form_id, position);
 CREATE TABLE IF NOT EXISTS counters (
   scope TEXT PRIMARY KEY, value INTEGER NOT NULL
 );
-CREATE TABLE IF NOT EXISTS records (
-  id INTEGER PRIMARY KEY,
-  form_id INTEGER NOT NULL REFERENCES forms(id),
-  source TEXT NOT NULL CHECK (source IN ('internal','publik')),
-  status TEXT NOT NULL CHECK (status IN ('baru','tercatat','ditolak','batal')),
-  reg_code TEXT,
-  record_number TEXT,
-  answers_json TEXT NOT NULL,
-  created_by INTEGER REFERENCES users(id),
-  device_id TEXT,
-  ip_address TEXT,
-  user_agent TEXT,
-  consent_at TEXT,
-  created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL,
-  processed_by INTEGER REFERENCES users(id),
-  processed_at TEXT,
-  note TEXT,
-  reject_reason TEXT,
-  void_reason TEXT,
-  voided_by INTEGER REFERENCES users(id),
-  voided_at TEXT
-);
+${RECORDS_DDL('records')}
 CREATE UNIQUE INDEX IF NOT EXISTS ux_records_number ON records(form_id, record_number) WHERE record_number IS NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS ux_records_reg ON records(form_id, reg_code) WHERE reg_code IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_records_form_time ON records(form_id, created_at);
@@ -136,6 +146,21 @@ CREATE TABLE IF NOT EXISTS chat_messages (
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_chat_messages_room ON chat_messages(room_id, id);
+-- Delegasi persetujuan: from_user (penyetuju) mewakilkan ke to_user selama start..end (tanggal, inklusif)
+CREATE TABLE IF NOT EXISTS delegations (
+  id INTEGER PRIMARY KEY,
+  from_user INTEGER NOT NULL REFERENCES users(id),
+  to_user INTEGER NOT NULL REFERENCES users(id),
+  form_id INTEGER REFERENCES forms(id),
+  start_date TEXT NOT NULL,
+  end_date TEXT NOT NULL,
+  note TEXT,
+  created_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL,
+  revoked_by INTEGER REFERENCES users(id),
+  revoked_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_delegations_to ON delegations(to_user, end_date);
 INSERT OR IGNORE INTO chat_rooms (id, kind, name, created_at)
   VALUES (1, 'all', 'Semua Petugas', strftime('%Y-%m-%d %H:%M:%S', 'now', 'localtime'));
 `;
@@ -159,6 +184,31 @@ function open(file) {
 function migrate() {
   const has = (table, col) => db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === col);
   if (!has('forms', 'print_json')) db.exec('ALTER TABLE forms ADD COLUMN print_json TEXT');
+  if (!has('forms', 'approval')) db.exec('ALTER TABLE forms ADD COLUMN approval INTEGER NOT NULL DEFAULT 0');
+  if (!has('forms', 'approvers_json')) db.exec('ALTER TABLE forms ADD COLUMN approvers_json TEXT');
+  // v0.4: status 'menunggu' + kolom persetujuan -> bangun ulang tabel records (data & id tetap)
+  const sql = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'records'").get().sql;
+  if (!sql.includes("'menunggu'")) {
+    const cols = db.prepare('PRAGMA table_info(records)').all().map((c) => c.name).join(', ');
+    db.exec('PRAGMA foreign_keys = OFF');
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      for (const i of db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'records' AND sql IS NOT NULL").all()) {
+        db.exec(`DROP INDEX ${i.name}`);
+      }
+      db.exec('ALTER TABLE records RENAME TO records_old');
+      db.exec(RECORDS_DDL('records'));
+      db.exec(`INSERT INTO records (${cols}) SELECT ${cols} FROM records_old`);
+      db.exec('DROP TABLE records_old');
+      db.exec('COMMIT');
+    } catch (e) {
+      db.exec('ROLLBACK');
+      throw e;
+    } finally {
+      db.exec('PRAGMA foreign_keys = ON');
+    }
+    db.exec(SCHEMA); // indeks dibuat lagi
+  }
 }
 
 function close() {

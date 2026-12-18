@@ -9,6 +9,10 @@ const ui = require('./ui');
 const net = require('./net');
 const backup = require('./backup');
 const chat = require('./chat');
+const A = require('./approval');
+const R = require('./report');
+const C = require('./charts');
+const routesReport = require('./routes-report');
 const PT = require('./printtext');
 const TEMPLATES = require('./templates');
 const { buildXlsx } = require('./xlsx');
@@ -66,6 +70,7 @@ function build({ log, shutdownKey, onShutdown }) {
   const inboxCount = () => db.q("SELECT COUNT(*) AS n FROM records WHERE status = 'baru'").get().n;
   const page = (c, title, active, body) => c.html(ui.layout(c, {
     title, active, body, inbox: inboxCount(), chat: chat.unreadTotal(c.user.id), office: db.getSetting('office_name', ''),
+    approvals: A.showMenu(c.user) ? A.pendingCount(c.user) : null,
   }));
   const formOr404 = (id) => {
     const f = F.getForm(id);
@@ -89,6 +94,10 @@ function build({ log, shutdownKey, onShutdown }) {
   require('./routes-chat').register(app, { page });
   // Update aplikasi dari GitHub Releases (src/routes-update.js, domain di src/update.js)
   require('./routes-update').register(app, { page, need, isLocal, log });
+  // Laporan per form (src/routes-report.js) & persetujuan + delegasi (src/routes-approval.js)
+  routesReport.register(app, { page });
+  const approvalRoutes = require('./routes-approval');
+  approvalRoutes.register(app, { page, attempt });
 
   // ------------------------------------------------------------------ setup awal
   app.get('/setup', (c) => c.html(ui.bare('Setup SIPA', setupForm({}, null))));
@@ -164,26 +173,37 @@ ${err ? `<div class="flash err">${esc(err)}</div>` : ''}
     const forms = F.listForms();
     const recent = F.listRecords({ perPage: 8 }).rows;
     const lastB = s.last_backup_at;
-    const backupWarn = !lastB || lastB.slice(0, 10) < t ? ' style="border-color:#f2d9a6;background:#fdf8ec"' : '';
+    const backupWarn = !lastB || lastB.slice(0, 10) < t;
+    const appr = A.involved(c.user) ? A.pendingCount(c.user) : null;
+    const ov = R.overview({ from: R.addDays(t, -29), to: t });
     const body = `
 ${!forms.length ? `<div class="card"><h2>Mulai dari sini</h2><ol>
 <li>Buat form pertama dari template di <a href="/forms/new">Form &amp; Layanan → Buat form</a>.</li>
 <li>Tambahkan akun petugas di <a href="/users">Pengguna</a>.</li>
 <li>Buka <a href="/akses">Cara Akses</a> untuk alamat yang diketik di PC lain.</li></ol></div>` : ''}
-<div class="grid g4">
-<div class="stat"><b>${todayN}</b><span>Tercatat hari ini</span></div>
-<div class="stat"><b>${monthN}</b><span>Tercatat bulan ini</span></div>
-<a class="stat" href="/inbox" style="text-decoration:none;color:inherit"><b>${baru}</b><span>Isian publik menunggu</span></a>
-<a class="stat" href="/backup"${backupWarn} style="text-decoration:none;color:inherit"><b style="font-size:16px;padding:6px 0">${lastB ? esc(fmtDate(lastB)) : 'Belum pernah'}</b><span>Backup terakhir</span></a>
+<div class="grid g4 kpis">
+<div class="stat"><span class="stat-l">Tercatat hari ini</span><b>${C.fmtN(todayN)}</b></div>
+<div class="stat"><span class="stat-l">Tercatat bulan ini</span><b>${C.fmtN(monthN)}</b></div>
+${appr != null ? `<a class="stat link${appr ? ' k-warn' : ''}" href="/persetujuan"><span class="stat-l">Menunggu persetujuan saya</span><b>${C.fmtN(appr)}</b><small>Buka Persetujuan ›</small></a>`
+    : `<a class="stat link${baru ? ' k-warn' : ''}" href="/inbox"><span class="stat-l">Isian publik menunggu</span><b>${C.fmtN(baru)}</b><small>Buka Kotak Masuk ›</small></a>`}
+<a class="stat link${backupWarn ? ' k-warn' : ''}" href="/backup"><span class="stat-l">Backup terakhir</span><b class="stat-sm">${lastB ? esc(fmtDate(lastB)) : 'Belum pernah'}</b><small>${backupWarn ? 'Belum ada backup hari ini' : 'Aman'}</small></a>
 </div>
-<div class="grid g2" style="margin-top:16px">
+<div class="card"><div class="card-h"><h2>Data masuk 30 hari terakhir</h2><span class="muted small">semua form · ${C.fmtN(ov.series.points.reduce((t, p) => t + p.v, 0))} data</span></div>
+${C.columns(ov.series.points, { title: 'Data masuk 30 hari terakhir', height: 220 })}
+${C.tableView(['Tanggal', 'Data masuk'], ov.series.points.map((p) => [p.label, p.v]))}</div>
+<div class="grid g2">
+<div class="card"><div class="card-h"><h2>Per form</h2><span class="muted small">30 hari terakhir</span></div>
+${C.hbars(ov.perForm.map((x) => ({ label: x.title, v: x.n })), { unit: 'data' })}</div>
+<div class="card"><div class="card-h"><h2>Status</h2><span class="muted small">30 hari terakhir</span></div>${C.segbar(routesReport.STATUS_PARTS(ov.status))}</div>
+</div>
+<div class="grid g2">
 <div class="card"><h2>Catat data</h2>${forms.filter((f) => f.is_active).length
     ? `<div class="actions">${forms.filter((f) => f.is_active).map((f) => `<a class="btn" href="/forms/${f.id}/input">+ ${esc(f.title)}</a>`).join('')}</div>`
     : '<p class="muted">Belum ada form aktif.</p>'}</div>
 <div class="card"><h2>Alamat akses</h2><p class="small muted">Ketik di browser PC lain:</p>
 <div class="urlbox">${esc(net.staffUrl())}</div><p class="small" style="margin-top:8px"><a href="/akses">Lihat semua alamat &amp; QR</a></p></div>
 </div>
-<div class="card"><h2>Data terbaru</h2>${recordsTable(recent, { showForm: true })}</div>`;
+<div class="card"><div class="card-h"><h2>Data terbaru</h2><a class="small" href="/data">Lihat semua ›</a></div>${recordsTable(recent, { showForm: true })}</div>`;
     page(c, 'Beranda', 'home', body);
   });
 
@@ -254,11 +274,12 @@ ${status ? `<div><label class="small">Status</label><select name="status">${opt(
     const isAdmin = auth.can(c.user, 'admin');
     page(c, 'Form & Layanan', 'forms', `
 ${isAdmin ? '<div class="actions" style="margin-bottom:14px"><a class="btn pri" href="/forms/new">+ Buat form</a></div>' : ''}
-${forms.length ? `<div class="tablewrap"><table><thead><tr><th>Form</th><th>Jenis</th><th>Nomor berikutnya</th><th>Tercatat</th><th>Menunggu</th><th></th></tr></thead><tbody>
+${forms.length ? `<div class="tablewrap"><table><thead><tr><th>Form</th><th>Jenis</th><th>Nomor berikutnya</th><th class="num">Tercatat</th><th class="num">Menunggu</th><th></th></tr></thead><tbody>
 ${forms.map((f) => `<tr><td><a href="/forms/${f.id}"><b>${esc(f.title)}</b></a>${f.is_active ? '' : ' <span class="badge b-ditolak">nonaktif</span>'}</td>
-<td>${f.is_public ? '<span class="badge b-pub">Publik + QR</span>' : 'Internal'}</td>
-<td class="mono small">${esc(F.nextNumberPreview(f))}</td><td>${f.n_tercatat}</td><td>${f.n_baru || ''}</td>
+<td>${f.is_public ? '<span class="badge b-pub">Publik + QR</span>' : '<span class="badge b-int">Internal</span>'}${f.approval ? ' <span class="badge b-menunggu">Perlu persetujuan</span>' : ''}</td>
+<td class="mono small">${esc(F.nextNumberPreview(f))}</td><td class="num">${f.n_tercatat}</td><td class="num">${(f.n_baru + f.n_menunggu) || ''}</td>
 <td class="actions">${f.is_active && auth.can(c.user, 'operator') ? `<a class="btn sm" href="/forms/${f.id}/input">+ Catat</a>` : ''}
+<a class="btn sm" href="/forms/${f.id}/laporan">Laporan</a>
 ${f.is_public ? `<a class="btn sm" href="/forms/${f.id}/poster">Cetak QR</a>` : ''}
 ${isAdmin ? `<a class="btn sm" href="/forms/${f.id}/edit">Ubah</a>` : ''}</td></tr>`).join('')}
 </tbody></table></div>` : `<div class="card empty">Belum ada form.${isAdmin ? ' <a href="/forms/new">Buat dari template</a>.' : ''}</div>`}`);
@@ -280,6 +301,7 @@ ${isAdmin ? `<a class="btn sm" href="/forms/${f.id}/edit">Ubah</a>` : ''}</td></
       number_pad: b.get('number_pad'), reg_prefix: b.get('reg_prefix'), success_message: b.get('success_message'),
       consent_text: b.get('consent_text'), open_at: fromDatetimeLocal(b.get('open_at')), close_at: fromDatetimeLocal(b.get('close_at')),
       max_responses: b.get('max_responses'), one_per_device: b.get('one_per_device') === '1', fields,
+      approval: b.get('approval') === '1', approvers: b.getAll('approvers'),
     };
   }
 
@@ -302,6 +324,15 @@ ${hasData ? '<div class="flash warn">Form ini sudah punya data. Field yang dihap
 <div class="field"><label for="number_pad">Digit nomor</label><input id="number_pad" type="number" name="number_pad" min="1" max="8" value="${val('number_pad', 4)}"></div>
 <div class="field"><label for="number_reset">Nomor kembali ke 1</label>${sel('number_reset', [['tahunan', 'Setiap tahun'], ['bulanan', 'Setiap bulan'], ['tidak', 'Tidak pernah']], def.number_reset || 'tahunan')}</div></div>
 <p class="small muted">Kode: {KODE} {NO} {ROMAWI} (bulan I–XII) {BLN} (01–12) {THN} {TGL}. Contoh nomor pertama: <span class="preview-num" id="num_preview"></span></p>
+</div>
+<div class="card"><h2>Persetujuan</h2>
+<label class="choice"><input type="radio" name="approval" value="0"${def.approval ? '' : ' checked'} data-approval>
+<span><b>Langsung tercatat</b> — nomor resmi keluar saat petugas menyimpan / memproses.</span></label>
+<label class="choice"><input type="radio" name="approval" value="1"${def.approval ? ' checked' : ''} data-approval>
+<span><b>Butuh persetujuan</b> — data menunggu keputusan penyetuju; nomor resmi keluar setelah disetujui.</span></label>
+<div class="approval-only field" style="margin-top:10px"><label>Penyetuju <span class="req">*</span></label>
+<p class="help">Salah satu dari mereka cukup. Penyetuju bisa mewakilkan (delegasi) ke akun lain lewat menu Persetujuan.</p>
+<div class="checks">${db.q('SELECT id, name, role FROM users WHERE active = 1 ORDER BY name').all().map((u) => `<label class="choice"><input type="checkbox" name="approvers" value="${u.id}"${(def.approvers || []).map(Number).includes(u.id) ? ' checked' : ''}> <span>${esc(u.name)} <span class="muted small">${esc(auth.ROLE_LABEL[u.role])}</span></span></label>`).join('')}</div></div>
 </div>
 <div class="card pub-only"><h2>Pengaturan form publik</h2>
 <div class="row"><div class="field"><label for="reg_prefix">Awalan kode pendaftaran</label><input id="reg_prefix" type="text" name="reg_prefix" value="${val('reg_prefix', 'REG')}" maxlength="8"></div>
@@ -382,28 +413,16 @@ ${hasData ? '<div class="flash warn">Form ini sudah punya data. Field yang dihap
 <div class="actions" style="margin-bottom:14px">
 ${f.is_active && auth.can(c.user, 'operator') ? `<a class="btn pri" href="/forms/${f.id}/input">+ Catat data</a>` : ''}
 <a class="btn" href="/forms/${f.id}/export?${exportQ}">Export Excel</a>
-<a class="btn" href="/forms/${f.id}/ringkasan">Ringkasan</a>
+<a class="btn" href="/forms/${f.id}/laporan">Laporan &amp; grafik</a>
 ${f.is_public ? `<a class="btn" href="/forms/${f.id}/poster">Cetak QR A4</a>` : ''}
 ${auth.can(c.user, 'admin') ? `<a class="btn" href="/forms/${f.id}/edit">Ubah form</a><a class="btn" href="/forms/${f.id}/teks-cetak">Teks cetak</a>
 <form method="post" action="/forms/${f.id}/toggle" data-confirm="${f.is_active ? 'Nonaktifkan form ini? Data lama tetap ada.' : 'Aktifkan form ini?'}"><button class="btn ${f.is_active ? 'bad' : ''}" type="submit">${f.is_active ? 'Nonaktifkan' : 'Aktifkan'}</button></form>` : ''}
 </div>
-<p class="small muted">${f.is_public ? `Form publik: <span class="mono">${esc(net.publicUrl())}/f/${esc(f.slug)}</span> · ` : ''}Nomor berikutnya: <span class="preview-num">${esc(F.nextNumberPreview(f))}</span>${f.is_active ? '' : ' · <b>Nonaktif</b>'}</p>
-<div class="tabs">${tab('', 'Semua')}${f.is_public ? tab('baru', 'Baru') : ''}${tab('tercatat', 'Tercatat')}${f.is_public ? tab('ditolak', 'Ditolak') : ''}${tab('batal', 'Batal')}</div>
+<p class="small muted">${f.approval ? `<span class="badge b-menunggu">Perlu persetujuan</span> Penyetuju: ${esc(A.approverNames(f).join(', '))} · ` : ''}${f.is_public ? `Form publik: <span class="mono">${esc(net.publicUrl())}/f/${esc(f.slug)}</span> · ` : ''}Nomor berikutnya: <span class="preview-num">${esc(F.nextNumberPreview(f))}</span>${f.is_active ? '' : ' · <b>Nonaktif</b>'}</p>
+<div class="tabs">${tab('', 'Semua')}${f.is_public ? tab('baru', 'Baru') : ''}${f.approval || counts.menunggu ? tab('menunggu', 'Menunggu persetujuan') : ''}${tab('tercatat', 'Tercatat')}${f.is_public || f.approval || counts.ditolak ? tab('ditolak', 'Ditolak') : ''}${tab('batal', 'Batal')}</div>
 ${filterBar(c, `/forms/${f.id}`, { status: false }).replace('</form>', `${filters.status ? `<input type="hidden" name="status" value="${esc(filters.status)}">` : ''}</form>`)}
 <p class="small muted">${list.total} data</p>
 ${recordsTable(list.rows, { form: f })}${ui.pager(`/forms/${f.id}${keepQuery(c)}`, list.page, list.pages)}`);
-  });
-
-  app.get('/forms/:id/ringkasan', (c) => {
-    const f = formOr404(c.params.id);
-    const sum = F.summary(f.id);
-    const blocks = sum.map((q) => {
-      const max = Math.max(1, ...Object.values(q.tally));
-      return `<div class="card"><h2>${esc(q.label)}</h2><p class="small muted">${q.answered} jawaban${q.average != null ? ` · rata-rata <b>${q.average}</b>` : ''}</p>
-${Object.entries(q.tally).map(([k, n]) => `<div class="barrow"><span title="${esc(k)}" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(k)}</span><div class="bar" style="width:${(n / max) * 100}%"></div><span>${n}</span></div>`).join('')}</div>`;
-    }).join('');
-    page(c, `Ringkasan: ${f.title}`, 'forms', `<p class="muted">Dari isian berstatus Baru dan Tercatat. <a href="/forms/${f.id}">Kembali ke data</a></p>
-${blocks || '<div class="card empty">Ringkasan hanya untuk pertanyaan pilihan dan skala.</div>'}`);
   });
 
   app.get('/forms/:id/export', (c) => {
@@ -458,10 +477,12 @@ ${f.is_public ? `<a class="btn" href="/forms/${f.id}/poster">Lihat poster</a>` :
   function inputPage(c, f, values = {}, errors = {}, message = null, recordId = null) {
     page(c, recordId ? `Ubah data` : `Catat: ${f.title}`, 'forms', `
 ${message ? `<div class="flash err">${esc(message)}</div>` : ''}
-${recordId ? '' : `<p class="muted">Nomor yang akan didapat: <span class="preview-num">${esc(F.nextNumberPreview(f))}</span> (final saat disimpan)</p>`}
+${recordId ? '' : f.approval
+    ? `<div class="flash warn">Form ini butuh persetujuan (${esc(A.approverNames(f).join(', '))}). Nomor resmi diberikan setelah disetujui.</div>`
+    : `<p class="muted">Nomor yang akan didapat: <span class="preview-num">${esc(F.nextNumberPreview(f))}</span> (final saat disimpan)</p>`}
 <div class="card" style="max-width:760px"><form method="post" action="${recordId ? `/records/${recordId}/edit` : `/forms/${f.id}/input`}" novalidate>
 ${ui.renderFields(f, values, errors)}
-<div class="actions"><button class="btn pri" type="submit">${recordId ? 'Simpan perubahan' : 'Simpan &amp; ambil nomor'}</button>
+<div class="actions"><button class="btn pri" type="submit">${recordId ? 'Simpan perubahan' : f.approval ? 'Simpan &amp; ajukan persetujuan' : 'Simpan &amp; ambil nomor'}</button>
 <a class="btn" href="${recordId ? `/records/${recordId}` : `/forms/${f.id}`}">Batal</a></div></form></div>`);
   }
   app.get('/forms/:id/input', (c) => {
@@ -474,7 +495,7 @@ ${ui.renderFields(f, values, errors)}
     const raw = F.answersFromBody(f, c.body);
     try {
       const r = F.createInternal(f.id, raw, c.user.id, c.ip);
-      c.redirect(`/records/${r.id}`, `Tersimpan dengan nomor ${r.record_number}.`);
+      c.redirect(`/records/${r.id}`, r.pending ? 'Tersimpan dan diajukan untuk persetujuan.' : `Tersimpan dengan nomor ${r.record_number}.`);
     } catch (e) {
       if (!(e instanceof F.FormError)) throw e;
       inputPage(c, f, raw, e.details && !e.details.list ? e.details : {}, e.message);
@@ -489,16 +510,18 @@ ${ui.renderFields(f, values, errors)}
     const history = db.q(`SELECT a.*, u.name FROM audit_log a LEFT JOIN users u ON u.id = a.user_id
       WHERE a.entity = 'record' AND a.entity_id = ? ORDER BY a.id`).all(r.id);
     const LABEL = { 'record.create': 'Dicatat petugas', 'record.submit_public': 'Dikirim lewat form publik', 'record.process': 'Diproses',
-      'record.reject': 'Ditolak', 'record.void': 'Dibatalkan', 'record.edit': 'Diubah' };
+      'record.reject': 'Ditolak', 'record.void': 'Dibatalkan', 'record.edit': 'Diubah', 'record.submit_approval': 'Diverifikasi, diajukan persetujuan',
+      'record.approve': 'Disetujui', 'record.approval_reject': 'Ditolak penyetuju' };
+    const fa = F.getForm(r.form_id);
     const fields = f.fields.filter((x) => x.type !== 'section' && (!x.archived || r.answers[x.field_key] !== undefined));
     const actions = [];
     if (op && r.status === 'baru') {
       actions.push(`<form method="post" action="/records/${r.id}/process" class="actions"><input type="text" name="note" placeholder="Catatan (opsional)" style="width:220px">
-<button class="btn ok" type="submit">Proses &amp; beri nomor</button></form>`);
+<button class="btn ok" type="submit">${fa.approval ? 'Proses &amp; ajukan persetujuan' : 'Proses &amp; beri nomor'}</button></form>`);
       actions.push(`<form method="post" action="/records/${r.id}/reject" class="actions" data-confirm="Tolak isian ini?"><input type="text" name="reason" placeholder="Alasan penolakan" required style="width:220px">
 <button class="btn bad" type="submit">Tolak</button></form>`);
     }
-    if (op && ['baru', 'tercatat'].includes(r.status)) actions.push(`<a class="btn" href="/records/${r.id}/edit">Ubah isian</a>`);
+    if (op && ['baru', 'menunggu', 'tercatat'].includes(r.status)) actions.push(`<a class="btn" href="/records/${r.id}/edit">Ubah isian</a>`);
     if (['tercatat', 'batal'].includes(r.status)) actions.push(`<a class="btn" href="/records/${r.id}/print">Cetak bukti</a>`);
     if (op && r.status === 'tercatat') {
       actions.push(`<form method="post" action="/records/${r.id}/void" class="actions" data-confirm="Batalkan data ini? Nomor tetap terpakai dan tidak bisa dipakai ulang.">
@@ -506,6 +529,7 @@ ${ui.renderFields(f, values, errors)}
     }
     page(c, r.record_number || r.reg_code || `Data #${r.id}`, 'data', `
 <p>${ui.badge(r.status)} <a href="/forms/${f.id}">${esc(f.title)}</a></p>
+${approvalRoutes.decisionBox(r, fa, c.user)}
 ${actions.length ? `<div class="card noprint"><div class="actions" style="gap:12px">${actions.join('')}</div></div>` : ''}
 <div class="grid g2">
 <div class="card"><h2>Isian</h2><dl class="kv">${fields.map((x) => `<dt>${esc(x.label)}${x.archived ? ' <span class="small">(diarsipkan)</span>' : ''}</dt><dd>${esc(F.displayValue(r.answers[x.field_key])) || '<span class="muted">—</span>'}</dd>`).join('')}</dl></div>
@@ -516,6 +540,8 @@ ${r.reg_code ? `<dt>Kode pendaftaran</dt><dd class="mono">${esc(r.reg_code)}</dd
 <dt>Masuk</dt><dd>${esc(fmtDate(r.created_at))}${r.created_by_name ? ` oleh ${esc(r.created_by_name)}` : ''}</dd>
 ${r.processed_at && r.source === 'publik' ? `<dt>Diproses</dt><dd>${esc(fmtDate(r.processed_at))} oleh ${esc(r.processed_by_name || '')}</dd>` : ''}
 ${r.note ? `<dt>Catatan</dt><dd>${esc(r.note)}</dd>` : ''}
+${r.approval_at ? `<dt>${r.status === 'ditolak' ? 'Ditolak penyetuju' : 'Disetujui'}</dt><dd>${esc(fmtDate(r.approval_at))} oleh ${esc(r.approval_by_name || '')}${r.approval_for_name ? ` <span class="badge b-menunggu">a.n. ${esc(r.approval_for_name)}</span>` : ''}</dd>` : ''}
+${r.approval_note ? `<dt>Catatan persetujuan</dt><dd>${esc(r.approval_note)}</dd>` : ''}
 ${r.reject_reason ? `<dt>Alasan ditolak</dt><dd>${esc(r.reject_reason)}</dd>` : ''}
 ${r.void_reason ? `<dt>Alasan batal</dt><dd>${esc(r.void_reason)} (${esc(r.voided_by_name || '')}, ${esc(fmtDate(r.voided_at))})</dd>` : ''}
 ${r.consent_at ? `<dt>Persetujuan data</dt><dd>${esc(fmtDate(r.consent_at))}</dd>` : ''}
@@ -527,7 +553,7 @@ ${history.map((h) => {
       const o = JSON.parse(h.detail_json || 'null');
       if (o && o.perubahan) d = Object.entries(o.perubahan).map(([k, v]) => `${k}: ${F.displayValue(v.dari) || '—'} → ${F.displayValue(v.ke) || '—'}`).join('; ');
       else if (o && o.reason) d = o.reason;
-      else if (o && o.record_number) d = o.record_number;
+      else if (o && o.record_number) d = o.record_number + (o.atas_nama ? ` (atas nama ${o.atas_nama})` : '');
     } catch { d = ''; }
     return `<tr><td class="small">${esc(fmtDate(h.created_at))}</td><td>${esc(LABEL[h.action] || h.action)}</td><td>${esc(h.name || (h.user_id ? '' : 'Pengunjung'))}</td><td class="small">${esc(d)}</td></tr>`;
   }).join('')}</tbody></table></div></div>`);
@@ -538,7 +564,7 @@ ${history.map((h) => {
     const r = recordOr404(c.params.id);
     attempt(c, `/records/${r.id}`, () => {
       const n = F.processRecord(r.id, c.user.id, (c.body.get('note') || '').trim(), c.ip);
-      c.redirect(`/records/${r.id}`, `Diproses. Nomor resmi: ${n}`);
+      c.redirect(`/records/${r.id}`, n ? `Diproses. Nomor resmi: ${n}` : 'Diproses dan diajukan ke penyetuju.');
     });
   });
   app.post('/records/:id/reject', (c) => {
@@ -560,7 +586,7 @@ ${history.map((h) => {
   app.get('/records/:id/edit', (c) => {
     need(c, 'operator');
     const r = recordOr404(c.params.id);
-    if (!['baru', 'tercatat'].includes(r.status)) throw new HttpError(400, 'Data ini tidak bisa diubah.');
+    if (!['baru', 'menunggu', 'tercatat'].includes(r.status)) throw new HttpError(400, 'Data ini tidak bisa diubah.');
     inputPage(c, F.getForm(r.form_id), r.answers, {}, null, r.id);
   });
   app.post('/records/:id/edit', (c) => {
@@ -587,24 +613,28 @@ ${history.map((h) => {
     const m = /^\d{4}-\d{2}$/.test(c.query.get('bulan') || '') ? c.query.get('bulan') : thisMonth();
     const r = F.rekap(m);
     const tot = r.perForm.reduce((a, x) => ({ tercatat: a.tercatat + (x.tercatat || 0), publik: a.publik + (x.publik || 0), batal: a.batal + (x.batal || 0) }), { tercatat: 0, publik: 0, batal: 0 });
-    const maxDay = Math.max(1, ...r.perDay.map((d) => d.n));
+    const last = new Date(Number(m.slice(0, 4)), Number(m.slice(5, 7)), 0).getDate();
+    const ser = R.series(null, `${m}-01`, `${m}-${String(last).padStart(2, '0')}`);
     page(c, `Rekap ${fmtMonth(m)}`, 'rekap', `
 <form class="filters noprint" method="get" action="/rekap"><div><label class="small">Bulan</label><input type="month" name="bulan" value="${m}"></div>
 <button class="btn" type="submit">Tampilkan</button><a class="btn" href="/rekap/export?bulan=${m}">Export Excel</a><button class="btn" type="button" data-print>Cetak</button></form>
-<div class="grid g3"><div class="stat"><b>${tot.tercatat}</b><span>Tercatat</span></div><div class="stat"><b>${tot.publik}</b><span>Masuk lewat form publik</span></div><div class="stat"><b>${tot.batal}</b><span>Dibatalkan</span></div></div>
-<div class="card" style="margin-top:16px"><h2>Per form</h2><div class="tablewrap"><table><thead><tr><th>Form</th><th>Tercatat</th><th>Menunggu</th><th>Ditolak</th><th>Batal</th><th>Total masuk</th></tr></thead><tbody>
-${r.perForm.map((x) => `<tr><td>${esc(x.title)}</td><td><b>${x.tercatat || 0}</b></td><td>${x.baru || 0}</td><td>${x.ditolak || 0}</td><td>${x.batal || 0}</td><td>${x.total}</td></tr>`).join('')}
+<div class="grid g3 kpis"><div class="stat k-good"><span class="stat-l">Tercatat</span><b>${C.fmtN(tot.tercatat)}</b></div><div class="stat"><span class="stat-l">Masuk lewat form publik</span><b>${C.fmtN(tot.publik)}</b></div><div class="stat"><span class="stat-l">Dibatalkan</span><b>${C.fmtN(tot.batal)}</b></div></div>
+<div class="card"><div class="card-h"><h2>Data masuk per hari</h2><span class="muted small">${esc(fmtMonth(m))}</span></div>
+${C.columns(ser.points, { title: `Data masuk per hari, ${fmtMonth(m)}` })}${C.tableView(['Tanggal', 'Data masuk'], ser.points.map((p) => [p.label, p.v]))}</div>
+<div class="card"><h2>Per form</h2><div class="tablewrap"><table><thead><tr><th>Form</th><th class="num">Tercatat</th><th class="num">Menunggu</th><th class="num">Ditolak</th><th class="num">Batal</th><th class="num">Total masuk</th><th></th></tr></thead><tbody>
+${r.perForm.map((x) => `<tr><td>${esc(x.title)}</td><td class="num"><b>${x.tercatat || 0}</b></td><td class="num">${(x.baru || 0) + (x.menunggu || 0)}</td><td class="num">${x.ditolak || 0}</td><td class="num">${x.batal || 0}</td><td class="num">${x.total}</td><td class="noprint"><a class="small" href="/forms/${x.id}/laporan?dari=${m}-01&amp;sampai=${m}-${String(last).padStart(2, '0')}">Laporan ›</a></td></tr>`).join('')}
 </tbody></table></div></div>
 <div class="grid g2">
-<div class="card"><h2>Per hari</h2>${r.perDay.length ? r.perDay.map((d) => `<div class="barrow"><span>${esc(fmtDate(d.day, false))}</span><div class="bar" style="width:${(d.n / maxDay) * 100}%"></div><span>${d.n}</span></div>`).join('') : '<p class="muted">Tidak ada data.</p>'}</div>
-<div class="card"><h2>Per petugas</h2>${r.perUser.length ? `<table><thead><tr><th>Petugas</th><th>Input</th><th>Proses publik</th></tr></thead><tbody>${r.perUser.map((u) => `<tr><td>${esc(u.name)}</td><td>${u.input}</td><td>${u.diproses}</td></tr>`).join('')}</tbody></table>` : '<p class="muted">Tidak ada data.</p>'}</div>
+<div class="card"><h2>Per form (grafik)</h2>${C.hbars(r.perForm.map((x) => ({ label: x.title, v: x.total })), { unit: 'data', empty: 'Tidak ada data.' })}</div>
+<div class="card"><h2>Per petugas</h2>${C.hbars(r.perUser.map((u) => ({ label: u.name, v: u.input + u.diproses })), { unit: 'data', empty: 'Tidak ada data.' })}
+${C.tableView(['Petugas', 'Input', 'Proses publik'], r.perUser.map((u) => [u.name, u.input, u.diproses]))}</div>
 </div>`);
   });
   app.get('/rekap/export', (c) => {
     const m = /^\d{4}-\d{2}$/.test(c.query.get('bulan') || '') ? c.query.get('bulan') : thisMonth();
     const r = F.rekap(m);
     const buf = buildXlsx([
-      { name: 'Per form', rows: [['Form', 'Tercatat', 'Menunggu', 'Ditolak', 'Batal', 'Total masuk'], ...r.perForm.map((x) => [x.title, x.tercatat || 0, x.baru || 0, x.ditolak || 0, x.batal || 0, x.total])] },
+      { name: 'Per form', rows: [['Form', 'Tercatat', 'Menunggu', 'Ditolak', 'Batal', 'Total masuk'], ...r.perForm.map((x) => [x.title, x.tercatat || 0, (x.baru || 0) + (x.menunggu || 0), x.ditolak || 0, x.batal || 0, x.total])] },
       { name: 'Per hari', rows: [['Tanggal', 'Jumlah'], ...r.perDay.map((d) => [d.day, d.n])] },
       { name: 'Per petugas', rows: [['Petugas', 'Input', 'Proses publik'], ...r.perUser.map((u) => [u.name, u.input, u.diproses])] },
     ]);

@@ -9,7 +9,7 @@ const FIELD_TYPES = {
   dropdown: 'Dropdown', checkbox: 'Pilihan ganda (multi)', scale: 'Skala', section: 'Judul bagian',
 };
 const CHOICE = ['radio', 'dropdown', 'checkbox'];
-const STATUS_LABEL = { baru: 'Baru', tercatat: 'Tercatat', ditolak: 'Ditolak', batal: 'Batal' };
+const STATUS_LABEL = { baru: 'Baru', menunggu: 'Menunggu persetujuan', tercatat: 'Tercatat', ditolak: 'Ditolak', batal: 'Batal' };
 const DEFAULT_CONSENT =
   'Saya menyetujui data yang saya isi digunakan oleh kantor ini untuk keperluan pelayanan, ' +
   'dan tidak dibagikan ke pihak lain tanpa persetujuan saya.';
@@ -80,13 +80,18 @@ function getForm(idOrSlug, { includeArchived = false } = {}) {
   if (!form) return null;
   const fields = q('SELECT * FROM form_fields WHERE form_id = ? ORDER BY position').all(form.id)
     .map((f) => ({ ...f, options: parseOptions(f) }));
-  return { ...form, fields: includeArchived ? fields : fields.filter((f) => !f.archived) };
+  return { ...form, approvers: parseIds(form.approvers_json), fields: includeArchived ? fields : fields.filter((f) => !f.archived) };
+}
+
+function parseIds(json) {
+  try { const a = JSON.parse(json || '[]'); return Array.isArray(a) ? a.map(Number).filter(Number.isInteger) : []; } catch { return []; }
 }
 
 function listForms() {
   return q(`SELECT f.*,
       (SELECT COUNT(*) FROM records r WHERE r.form_id = f.id AND r.status = 'tercatat') AS n_tercatat,
       (SELECT COUNT(*) FROM records r WHERE r.form_id = f.id AND r.status = 'baru') AS n_baru,
+      (SELECT COUNT(*) FROM records r WHERE r.form_id = f.id AND r.status = 'menunggu') AS n_menunggu,
       (SELECT COUNT(*) FROM form_fields x WHERE x.form_id = f.id AND x.archived = 0 AND x.type != 'section') AS n_fields
     FROM forms f ORDER BY f.is_active DESC, f.title`).all();
 }
@@ -109,6 +114,8 @@ function normalizeDef(input) {
     close_at: input.close_at || null,
     max_responses: intOrNull(input.max_responses),
     one_per_device: input.one_per_device ? 1 : 0,
+    approval: input.approval ? 1 : 0,
+    approvers: [...new Set((Array.isArray(input.approvers) ? input.approvers : []).map(Number).filter((n) => Number.isInteger(n) && n > 0))],
     fields: Array.isArray(input.fields) ? input.fields : [],
   };
   if (!d.title) errors.push('Judul form wajib diisi.');
@@ -117,6 +124,8 @@ function normalizeDef(input) {
   if (!d.number_format.includes('{NO}')) errors.push('Format nomor harus memuat {NO}.');
   if (d.is_public && !d.consent_text) d.consent_text = DEFAULT_CONSENT;
   if (d.max_responses != null && d.max_responses < 1) errors.push('Kuota minimal 1.');
+  if (d.approval && !d.approvers.length) errors.push('Pilih minimal satu penyetuju untuk form yang butuh persetujuan.');
+  if (!d.approval) d.approvers = [];
   if (d.open_at && d.close_at && d.open_at >= d.close_at) errors.push('Waktu tutup harus setelah waktu buka.');
 
   const inputs = d.fields.filter((f) => f && f.type !== 'section');
@@ -174,26 +183,30 @@ function saveForm(input, userId, formId = null, ip = null) {
   const d = normalizeDef(input);
   const ts = now();
   return tx(() => {
+    // Penyetuju harus akun aktif
+    d.approvers = d.approvers.filter((uid) => q('SELECT 1 FROM users WHERE id = ? AND active = 1').get(uid));
+    if (d.approval && !d.approvers.length) throw new FormError('Penyetuju yang dipilih tidak aktif. Pilih akun lain.');
+    const approversJson = d.approvers.length ? JSON.stringify(d.approvers) : null;
     let id = formId;
     if (!id) {
       let slug = slugify(d.title);
       for (let i = 2; q('SELECT 1 FROM forms WHERE slug = ?').get(slug); i++) slug = `${slugify(d.title)}-${i}`;
       id = q(`INSERT INTO forms (slug, title, description, is_public, number_code, number_format, number_reset,
               number_pad, reg_prefix, success_message, consent_text, open_at, close_at, max_responses,
-              one_per_device, created_by, created_at, updated_at)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+              one_per_device, approval, approvers_json, created_by, created_at, updated_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
         .run(slug, d.title, d.description, d.is_public, d.number_code, d.number_format, d.number_reset,
           d.number_pad, d.reg_prefix, d.success_message, d.consent_text, d.open_at, d.close_at,
-          d.max_responses, d.one_per_device, userId, ts, ts).id;
-      audit(userId, 'form.create', 'form', id, { title: d.title }, ip);
+          d.max_responses, d.one_per_device, d.approval, approversJson, userId, ts, ts).id;
+      audit(userId, 'form.create', 'form', id, { title: d.title, persetujuan: d.approval ? d.approvers : null }, ip);
     } else {
       q(`UPDATE forms SET title = ?, description = ?, is_public = ?, number_code = ?, number_format = ?,
           number_reset = ?, number_pad = ?, reg_prefix = ?, success_message = ?, consent_text = ?, open_at = ?,
-          close_at = ?, max_responses = ?, one_per_device = ?, updated_at = ? WHERE id = ?`)
+          close_at = ?, max_responses = ?, one_per_device = ?, approval = ?, approvers_json = ?, updated_at = ? WHERE id = ?`)
         .run(d.title, d.description, d.is_public, d.number_code, d.number_format, d.number_reset, d.number_pad,
           d.reg_prefix, d.success_message, d.consent_text, d.open_at, d.close_at, d.max_responses,
-          d.one_per_device, ts, id);
-      audit(userId, 'form.update', 'form', id, { title: d.title }, ip);
+          d.one_per_device, d.approval, approversJson, ts, id);
+      audit(userId, 'form.update', 'form', id, { title: d.title, persetujuan: d.approval ? d.approvers : null }, ip);
     }
 
     // Field: kunci lama dipertahankan; yang dihapus diarsipkan bila sudah ada data
@@ -393,6 +406,13 @@ function createInternal(formId, raw, userId, ip) {
   const clean = assertValid(form, raw);
   return tx(() => {
     const ts = now();
+    if (form.approval) {
+      // Butuh persetujuan: belum dapat nomor
+      const id = q(`INSERT INTO records (form_id, source, status, answers_json, created_by, created_at, updated_at)
+          VALUES (?, 'internal', 'menunggu', ?, ?, ?, ?)`).run(form.id, JSON.stringify(clean), userId, ts, ts).id;
+      audit(userId, 'record.create', 'record', id, { status: 'menunggu' }, ip);
+      return { id, record_number: null, pending: true };
+    }
     const number = issueNumber(form);
     const id = q(`INSERT INTO records (form_id, source, status, record_number, answers_json, created_by,
         created_at, updated_at, processed_by, processed_at) VALUES (?, 'internal', 'tercatat', ?, ?, ?, ?, ?, ?, ?)`)
@@ -403,9 +423,11 @@ function createInternal(formId, raw, userId, ip) {
 }
 
 function getRecord(id) {
-  const r = q(`SELECT r.*, c.name AS created_by_name, p.name AS processed_by_name, v.name AS voided_by_name
+  const r = q(`SELECT r.*, c.name AS created_by_name, p.name AS processed_by_name, v.name AS voided_by_name,
+      ab.name AS approval_by_name, af.name AS approval_for_name
     FROM records r LEFT JOIN users c ON c.id = r.created_by LEFT JOIN users p ON p.id = r.processed_by
-    LEFT JOIN users v ON v.id = r.voided_by WHERE r.id = ?`).get(Number(id));
+    LEFT JOIN users v ON v.id = r.voided_by LEFT JOIN users ab ON ab.id = r.approval_by
+    LEFT JOIN users af ON af.id = r.approval_for WHERE r.id = ?`).get(Number(id));
   if (!r) return null;
   return { ...r, answers: JSON.parse(r.answers_json) };
 }
@@ -420,6 +442,12 @@ function processRecord(id, userId, note, ip) {
     const r = getRecord(id);
     requireStatus(r, ['baru']);
     const form = getForm(r.form_id);
+    if (form.approval) {
+      q(`UPDATE records SET status = 'menunggu', processed_by = ?, processed_at = ?, note = ?, updated_at = ? WHERE id = ?`)
+        .run(userId, now(), note || null, now(), r.id);
+      audit(userId, 'record.submit_approval', 'record', r.id, { reg_code: r.reg_code }, ip);
+      return null;
+    }
     const number = issueNumber(form);
     q(`UPDATE records SET status = 'tercatat', record_number = ?, processed_by = ?, processed_at = ?, note = ?,
         updated_at = ? WHERE id = ?`).run(number, userId, now(), note || null, now(), r.id);
@@ -454,7 +482,7 @@ function voidRecord(id, userId, reason, ip) {
 function editRecord(id, raw, userId, ip) {
   return tx(() => {
     const r = getRecord(id);
-    requireStatus(r, ['baru', 'tercatat']);
+    requireStatus(r, ['baru', 'menunggu', 'tercatat']);
     const form = getForm(r.form_id);
     const clean = assertValid(form, raw);
     // Pertahankan jawaban field yang sudah diarsipkan
@@ -510,30 +538,6 @@ function displayValue(v) {
 // ---------------------------------------------------------------------
 // Ringkasan & rekap
 // ---------------------------------------------------------------------
-function summary(formId) {
-  const form = getForm(formId);
-  const answers = q("SELECT answers_json FROM records WHERE form_id = ? AND status IN ('baru','tercatat')").all(form.id)
-    .map((r) => JSON.parse(r.answers_json));
-  return form.fields.filter((f) => ['radio', 'dropdown', 'checkbox', 'scale'].includes(f.type)).map((f) => {
-    const keys = f.type === 'scale'
-      ? Array.from({ length: f.options.max - f.options.min + 1 }, (_, i) => String(f.options.min + i))
-      : f.options;
-    const tally = Object.fromEntries(keys.map((k) => [k, 0]));
-    let answered = 0;
-    for (const a of answers) {
-      const v = a[f.field_key];
-      if (v === undefined) continue;
-      answered++;
-      for (const x of Array.isArray(v) ? v : [v]) if (String(x) in tally) tally[String(x)]++;
-    }
-    let average = null;
-    if (f.type === 'scale' && answered) {
-      average = Math.round(Object.entries(tally).reduce((s, [k, n]) => s + Number(k) * n, 0) / answered * 100) / 100;
-    }
-    return { label: f.label, type: f.type, answered, tally, average };
-  });
-}
-
 function rekap(month) {
   const from = `${month}-01 00:00:00`;
   const to = `${month}-31 23:59:59`;
@@ -541,6 +545,7 @@ function rekap(month) {
       SUM(CASE WHEN r.source = 'publik' THEN 1 ELSE 0 END) AS publik,
       SUM(CASE WHEN r.status = 'tercatat' THEN 1 ELSE 0 END) AS tercatat,
       SUM(CASE WHEN r.status = 'baru' THEN 1 ELSE 0 END) AS baru,
+      SUM(CASE WHEN r.status = 'menunggu' THEN 1 ELSE 0 END) AS menunggu,
       SUM(CASE WHEN r.status = 'ditolak' THEN 1 ELSE 0 END) AS ditolak,
       SUM(CASE WHEN r.status = 'batal' THEN 1 ELSE 0 END) AS batal,
       COUNT(r.id) AS total
@@ -575,8 +580,8 @@ function exportRows(formId, filters = {}) {
 }
 
 module.exports = {
-  FIELD_TYPES, CHOICE, STATUS_LABEL, DEFAULT_CONSENT, FormError,
+  FIELD_TYPES, CHOICE, STATUS_LABEL, DEFAULT_CONSENT, FormError, issueNumber, requireStatus, parseIds,
   formatNumber, nextNumberPreview, getForm, listForms, saveForm, setFormActive, availability,
   answersFromBody, validateAnswers, submitPublic, createInternal, getRecord, processRecord, rejectRecord,
-  voidRecord, editRecord, listRecords, listColumns, displayValue, summary, rekap, exportRows, normalizeDef,
+  voidRecord, editRecord, listRecords, listColumns, displayValue, rekap, exportRows, normalizeDef,
 };

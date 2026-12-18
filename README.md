@@ -31,7 +31,13 @@ Yang dilakukan instalasi otomatis:
 
 Data: `%LOCALAPPDATA%\SIPA\data\sipa.db` · Backup harian: `Documents\SIPA_Backup` · Log: `%LOCALAPPDATA%\SIPA\data\sipa.log`
 
-### Update
+### Persetujuan & laporan
+
+- **Form ber-persetujuan:** di Ubah form → Persetujuan pilih *Butuh persetujuan* dan penyetujunya. Data menunggu di menu **Persetujuan**; nomor resmi keluar setelah disetujui.
+- **Delegasi:** penyetuju bisa mewakilkan ke akun lain untuk rentang tanggal (semua form atau satu form). Keputusan tercatat dengan nama pewakil dan "a.n." penyetuju. Bisa dicabut kapan saja.
+- **Laporan per form:** buka form → *Laporan & grafik*: periode 7 hari s.d. tahun ini atau tanggal bebas, grafik tren, status, per petugas, per penyetuju, sebaran jawaban, export Excel, cetak.
+
+## Update
 
 - **Otomatis (bawaan):** SIPA di komputer server memeriksa versi baru sendiri (3 menit setelah menyala, lalu tiap 6 jam),
   mengunduhnya di latar, mencocokkan ukuran & SHA-256, lalu memasangnya diam-diam saat SIPA tidak dipakai petugas

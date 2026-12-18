@@ -32,7 +32,7 @@ Port bawaan 7420/7421 (`src/config.js`: env > `data\config.json` > bawaan; insta
 - Query selalu lewat `db.q(sql)`: ia meng-cache statement dan mengubah `undefined`→`null`, boolean→`0/1` (node:sqlite menolak keduanya).
 - Semua penulisan yang mengambil nomor atau mengubah status di dalam `db.tx(() => …)` (`BEGIN IMMEDIATE`). Ini yang menjamin nomor tidak dobel.
 - **Tidak ada jalur hapus data pencatatan.** Data salah = status `batal` dengan alasan; nomor tetap terpakai.
-- Status hanya maju: `baru → tercatat | ditolak`, `tercatat → batal`.
+- Status hanya maju: `baru → menunggu | tercatat | ditolak`, `menunggu → tercatat | ditolak`, `tercatat → batal`. Form ber-persetujuan: nomor resmi keluar saat **disetujui** (`approval.approve`), bukan saat disimpan.
 - Setiap aksi yang mengubah data menulis `db.audit(userId, action, entity, id, detail, ip)`.
 - Teks ke pengguna dalam Bahasa Indonesia sederhana; pesan error bilang langkah berikutnya.
 - CSP melarang script inline: JS klien hanya di `ui.JS` (`/assets/app.js`). Data ke JS klien lewat `<script type="application/json">`.
@@ -56,6 +56,9 @@ Port bawaan 7420/7421 (`src/config.js`: env > `data\config.json` > bawaan; insta
 | `src/config.js` | Folder data/aplikasi & port (config.json, pilih port kosong saat instalasi) |
 | `src/update.js`, `src/routes-update.js` | Update otomatis dari GitHub Releases (`AfinMuh/sipa`): cek, unduh + SHA-256, pasang senyap `--update` saat senggang |
 | `.github/workflows/build.yml` | CI Windows: build + uji E2E; tag `v*` → Release berisi `SIPA.exe` |
+| `src/approval.js`, `src/routes-approval.js` | Persetujuan: siapa boleh menyetujui (penyetuju form / delegasi berlaku), setujui/tolak, delegasi |
+| `src/report.js`, `src/routes-report.js` | Laporan per form per periode (tren, status, petugas, penyetuju, sebaran jawaban) + export Excel |
+| `src/charts.js` | Grafik SVG/HTML buatan sendiri (palet tervalidasi, tooltip `data-tip`, tabel data) |
 | `src/printtext.js` | Teks cetak yang bisa diubah (per form → bawaan kantor → bawaan SIPA) |
 | `src/routes-public.js` | Form publik |
 | `src/http.js` | Router, cookie, body, CSRF, header keamanan |
@@ -74,6 +77,8 @@ Port bawaan 7420/7421 (`src/config.js`: env > `data\config.json` > bawaan; insta
 - Di uji Playwright jangan pakai `wait_for_function`/`evaluate` string untuk menunggu: CSP halaman melarang eval. Pakai loop Python + locator.
 - Versi di `package.json` dan `src/util.js` harus sama (build berhenti kalau beda). Rilis = tag `vX.Y.Z` (lihat README → Rilis).
 - Uji update memakai rilis GitHub tiruan di `e2e.py` + `SIPA_UPDATE_API`/`SIPA_UPDATE_DRYRUN=1` (diset `tests/run.mjs`).
+- 18 Des 2026 (v0.4.0): laporan & grafik per form, tampilan baru (ikon menu, top bar, kartu KPI), form ber-persetujuan + delegasi; 128/128.
+- Database lama otomatis dimigrasi (`db.migrate()` membangun ulang tabel `records` untuk status `menunggu`).
 - Tampilan aplikasi tidak menyebut GitHub (akan ada landing page sendiri); URL hanya di `update.js`.
 - **Belum teruji:** Windows 10, auto-start setelah restart, akses dari PC/HP lain, antivirus.
 - Uji installer jangan dari dalam aplikasi Claude desktop: tulisan ke `%LOCALAPPDATA%` dialihkan ke folder virtual MSIX. Pakai Terminal biasa.
