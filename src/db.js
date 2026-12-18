@@ -243,6 +243,7 @@ function migrate() {
   if (!has('forms', 'print_json')) db.exec('ALTER TABLE forms ADD COLUMN print_json TEXT');
   if (!has('forms', 'approval')) db.exec('ALTER TABLE forms ADD COLUMN approval INTEGER NOT NULL DEFAULT 0');
   if (!has('forms', 'approvers_json')) db.exec('ALTER TABLE forms ADD COLUMN approvers_json TEXT');
+  if (!has('users', 'theme')) db.exec('ALTER TABLE users ADD COLUMN theme TEXT'); // tampilan pilihan akun (kosong = ikuti kantor)
   // v0.4: status 'menunggu' + kolom persetujuan -> bangun ulang tabel records (data & id tetap)
   const sql = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'records'").get().sql;
   if (!sql.includes("'menunggu'")) {

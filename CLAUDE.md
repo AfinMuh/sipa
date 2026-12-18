@@ -64,7 +64,7 @@ Port bawaan 7420/7421 (`src/config.js`: env > `data\config.json` > bawaan; insta
 | `src/printtext.js` | Teks cetak yang bisa diubah (per form → bawaan kantor → bawaan SIPA) |
 | `src/routes-public.js` | Form publik |
 | `src/http.js` | Router, cookie, body, CSRF, header keamanan |
-| `src/ui.js` | CSS, JS klien (form builder, chat), layout, `renderFields()` |
+| `src/ui.js` | CSS, JS klien (form builder, chat), layout, `renderFields()`, tampilan aplikasi (`THEMES`, `THEME_CSS`, `themePicker`), menu akun + dialog keluar |
 | `src/print.js` | Poster QR A4, bukti pencatatan (tulisan dari `printtext.js`) |
 | `src/xlsx.js` | Penulis .xlsx tanpa dependensi |
 | `src/backup.js` | Backup harian/manual, restore |
@@ -81,6 +81,7 @@ Port bawaan 7420/7421 (`src/config.js`: env > `data\config.json` > bawaan; insta
 - Uji update memakai rilis GitHub tiruan di `e2e.py` + `SIPA_UPDATE_API`/`SIPA_UPDATE_DRYRUN=1` (diset `tests/run.mjs`).
 - 18 Des 2026 (v0.4.0): laporan & grafik per form, tampilan baru (ikon menu, top bar, kartu KPI), form ber-persetujuan + delegasi; 128/128.
 - 18 Des 2026 (v0.5.0): add-on **Penawaran** (edisi open); 165/165. Surat menyimpan salinan teks format (`snapshot_json`), gambar kop/ttd diambil langsung dari format/penanda tangan. Urutan ttd: level terendah kanan atas → kiri atas → kanan bawah → kiri bawah; ganjil = tertinggi di tengah bawah (`quotes.signerRows`).
+- 18 Des 2026 (v0.6.0): menu akun di pojok kanan atas (Keluar lewat dialog konfirmasi) + **Tampilan aplikasi**: standar / gelap / kaca / neon / bento. Bawaan kantor `settings.app_theme` (juga halaman masuk & form publik), per akun `users.theme` (kosong = ikuti kantor). Warna komponen wajib lewat token CSS (`--card`, `--field`, `--sunk`, ...); gaya = `body.theme-x` di `@media screen` (cetak selalu standar). 188/188.
 - Rute add-on wajib diawali `addons.require('<key>')` (404 bila mati).
 - Database lama otomatis dimigrasi (`db.migrate()` membangun ulang tabel `records` untuk status `menunggu`).
 - Tampilan aplikasi tidak menyebut GitHub (akan ada landing page sendiri); URL hanya di `update.js`.

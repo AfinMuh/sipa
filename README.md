@@ -31,6 +31,13 @@ Yang dilakukan instalasi otomatis:
 
 Data: `%LOCALAPPDATA%\SIPA\data\sipa.db` · Backup harian: `Documents\SIPA_Backup` · Log: `%LOCALAPPDATA%\SIPA\data\sipa.log`
 
+### Tampilan
+
+Lima pilihan tampilan: **Standar**, **Gelap zamrud**, **Kaca** (terang transparan, menu ikon ramping), **Neon malam**, dan **Bento cerah**.
+Admin memilih tampilan kantor di Pengaturan → Tampilan aplikasi (ikut dipakai halaman masuk dan formulir publik di HP). Tiap akun bisa memilih sendiri di Akun Saya → Tampilan, atau *Ikuti kantor*. Hasil cetak selalu tampilan standar.
+
+Menu akun ada di pojok kanan atas (klik nama). **Keluar** selalu meminta konfirmasi.
+
 ### Penawaran (add-on)
 
 Menu **Penawaran** membuat surat penawaran bernomor dengan format yang bisa diatur sendiri (edisi open: aktif untuk uji; bisa dimatikan di Pengaturan → Add-on).

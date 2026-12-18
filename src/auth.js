@@ -57,7 +57,7 @@ function userFromSession(t) {
   if (row.expires_at < hoursFromNow(SESSION_HOURS - 1)) {
     q('UPDATE sessions SET expires_at = ? WHERE token_hash = ?').run(hoursFromNow(SESSION_HOURS), h);
   }
-  return { id: row.id, username: row.username, name: row.name, role: row.role };
+  return { id: row.id, username: row.username, name: row.name, role: row.role, theme: row.theme || '' };
 }
 
 function destroySession(t) {

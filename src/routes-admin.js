@@ -704,12 +704,23 @@ ${users.map((u) => `<tr${u.active ? '' : ' class="void"'}><td>${esc(u.name)}</td
     c.redirect('/users', `Pengguna ${u.username} diperbarui.${pw ? ' Password direset.' : ''}`);
   });
 
-  app.get('/account', (c) => page(c, 'Akun Saya', 'account', `<div class="card" style="max-width:480px"><h2>Ganti password</h2>
+  app.get('/account', (c) => page(c, 'Akun Saya', 'account', `<div class="card" id="tampilan"><div class="card-h"><h2>Tampilan</h2></div>
+<p class="small muted">Pilihan ini hanya untuk akun Anda dan langsung berlaku. Pilih <b>Ikuti kantor</b> untuk memakai tampilan yang diatur admin.</p>
+<form method="post" action="/account/theme" data-theme-self>${ui.themePicker('theme', ui.THEMES[c.user.theme] ? c.user.theme : '', { follow: true })}
+<noscript><button class="btn pri" type="submit" style="margin-top:12px">Simpan</button></noscript></form></div>
+<div class="card" style="max-width:480px"><h2>Ganti password</h2>
 <form method="post" action="/account/password">
 <div class="field"><label>Password lama</label><input type="password" name="old" required autocomplete="current-password"></div>
 <div class="field"><label>Password baru</label><input type="password" name="new1" required autocomplete="new-password"></div>
 <div class="field"><label>Ulangi password baru</label><input type="password" name="new2" required autocomplete="new-password"></div>
 <button class="btn pri" type="submit">Simpan</button></form></div>`));
+  app.post('/account/theme', (c) => {
+    const t = c.body.get('theme') || '';
+    if (t && !ui.THEMES[t]) return c.redirect('/account#tampilan', 'Tampilan tidak dikenal.', 'err');
+    db.q('UPDATE users SET theme = ? WHERE id = ?').run(t || null, c.user.id);
+    db.audit(c.user.id, 'user.theme', 'user', c.user.id, { tampilan: t || 'ikuti kantor' }, c.ip);
+    c.redirect('/account#tampilan', t ? `Tampilan "${ui.THEMES[t].name}" dipakai untuk akun Anda.` : 'Tampilan mengikuti pengaturan kantor.');
+  });
   app.post('/account/password', (c) => {
     const u = db.q('SELECT * FROM users WHERE id = ?').get(c.user.id);
     if (!auth.verifyPassword(c.body.get('old'), u.password_hash)) return c.redirect('/account', 'Password lama salah.', 'err');
@@ -750,6 +761,10 @@ ${host && !addrs.some((a) => a.address === host) ? `<option value="${esc(host)}"
 <div class="field"><label>Folder utama</label><input type="text" name="backup_dir" value="${esc(s.backup_dir || '')}" placeholder="${esc(backup.defaultDir())}"></div>
 <div class="field"><label>Folder kedua (flashdisk / folder jaringan, disarankan)</label><input type="text" name="backup_dir2" value="${esc(s.backup_dir2 || '')}" placeholder="mis. E:\\SIPA_Backup"></div></div>
 <button class="btn pri" type="submit">Simpan pengaturan</button></form>
+<div class="card" id="tampilan"><h2>Tampilan aplikasi (bawaan kantor)</h2>
+<p class="small muted">Dipakai semua akun yang memilih <b>Ikuti kantor</b>, halaman masuk, dan formulir publik di HP. Tiap akun bisa memilih sendiri di <a href="/account#tampilan">Akun Saya</a>. Hasil cetak selalu tampilan standar.</p>
+<form method="post" action="/settings/theme">${ui.themePicker('theme', ui.themeId(ui.officeTheme()))}
+<noscript><button class="btn pri" type="submit" style="margin-top:12px">Simpan</button></noscript></form></div>
 <div class="card"><h2>Add-on</h2><p class="small muted">Fitur tambahan. Edisi ${esc(addons.EDITION === 'open' ? 'Open (uji coba): semua add-on tersedia' : addons.EDITION)}.</p>
 ${addons.list().map((a) => `<div class="addon"><div><b>${esc(a.name)}</b> ${a.enabled ? '<span class="badge b-tercatat">Aktif</span>' : '<span class="badge b-batal">Nonaktif</span>'}
 <div class="small muted">${esc(a.desc)}</div></div>${a.available ? `<form method="post" action="/settings/addon/${esc(a.key)}"><input type="hidden" name="on" value="${a.enabled ? '0' : '1'}">
@@ -764,6 +779,16 @@ Menutup jendela SIPA <b>tidak</b> mematikan server.</p>
 sampai SIPA dibuka lagi dari ikon SIPA di Desktop.</p>
 <form method="post" action="/server/stop" data-confirm="Matikan server SIPA? PC lain tidak bisa mengakses sampai SIPA dibuka lagi.">
 <button class="btn bad" type="submit">Matikan server</button></form></div>` : ''}`);
+  });
+  app.post('/settings/theme', (c) => {
+    need(c, 'admin');
+    const t = c.body.get('theme');
+    if (!ui.THEMES[t]) return c.redirect('/settings#tampilan', 'Tampilan tidak dikenal.', 'err');
+    db.tx(() => {
+      db.setSettings({ app_theme: t });
+      db.audit(c.user.id, 'settings.theme', 'settings', null, { tampilan: t }, c.ip);
+    });
+    c.redirect('/settings#tampilan', `Tampilan kantor: ${ui.THEMES[t].name}.`);
   });
   app.post('/settings/addon/:key', (c) => {
     need(c, 'admin');
