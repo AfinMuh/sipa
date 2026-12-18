@@ -2,7 +2,7 @@
 // Tampilan: CSS, JS klien, layout, komponen, render field
 const { esc, fmtDate, VERSION } = require('./util');
 const { STATUS_LABEL } = require('./forms');
-const { ROLE_LABEL, can } = require('./auth');
+const { ROLE_LABEL, can, canReport } = require('./auth');
 
 const CSS = `:root{--bg:#f3f5f8;--card:#fff;--ink:#101c2b;--muted:#5b6878;--line:#e3e8ee;--line2:#cfd7e0;
 --pri:#0b5d66;--pri-600:#094c54;--pri-ink:#fff;--pri-soft:#e6f2f3;--ok:#167a4a;--ok-soft:#e4f5ec;--warn:#8a5a06;--warn-soft:#fdf3dc;
@@ -144,6 +144,29 @@ dl.kv dt:last-of-type,dl.kv dd:last-of-type{border-bottom:0}
 .pub .card{padding:18px 16px}.pub .btn.pri{width:100%;justify-content:center;padding:13px;font-size:16px}
 .regcode{font-family:Consolas,monospace;font-size:30px;font-weight:800;letter-spacing:.04em;text-align:center;padding:16px;border:2px dashed var(--pri);border-radius:12px;margin:14px 0;background:var(--pri-soft)}
 .hp{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}
+/* Kartu form (Catat data) */
+.fpicks{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px}
+.fpick{display:flex;gap:14px;align-items:flex-start;padding:16px;border:1px solid var(--line);border-radius:var(--r);background:var(--card);color:var(--ink);text-decoration:none;transition:border-color .15s,box-shadow .15s,transform .15s;min-height:96px}
+.fpick:hover{border-color:var(--pri-line);box-shadow:0 10px 24px -16px rgba(16,24,40,.35);transform:translateY(-1px)}
+.fpick:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.fc-ic{width:42px;height:42px;border-radius:12px;background:var(--pri-soft);color:var(--pri);display:grid;place-items:center;font-weight:700;font-size:17px;flex:none}
+.fc-b{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}.fc-b>b{font-size:14.5px;line-height:1.3}
+.fc-b>small{color:var(--muted);font-size:12.5px;line-height:1.4;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.fc-m{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:4px;color:var(--muted)}
+.fc-go{color:var(--faint);font-size:22px;line-height:1;align-self:center}.fpick:hover .fc-go{color:var(--pri)}
+.fpick-search{margin-bottom:12px;max-width:340px}.fpick[hidden]{display:none}
+/* Isi form + panel panduan */
+.input-layout{display:grid;grid-template-columns:minmax(0,760px) minmax(260px,360px);gap:20px;align-items:start}
+.guide-panel{position:sticky;top:84px}
+.guide-panel details{background:var(--card);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--sh)}
+.guide-panel summary{list-style:none;display:flex;gap:9px;align-items:center;padding:14px 16px;font-weight:700;cursor:pointer;border-bottom:1px solid var(--line)}
+.guide-panel summary::-webkit-details-marker{display:none}.guide-panel summary svg{width:19px;height:19px;color:var(--accent)}
+.guide-panel details:not([open]) summary{border-bottom:0}
+.guide-body{padding:6px 16px 14px;font-size:13.5px;line-height:1.55;max-height:calc(100vh - 170px);overflow:auto}
+.guide-body h3{font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);margin:14px 0 6px}
+.guide-body ol,.guide-body ul{padding-left:20px;margin:0 0 6px}.guide-body li{margin:3px 0}.guide-body p{margin:6px 0}
+.guide-body .g-tip{background:var(--warn-soft);border:1px solid var(--warn-line);color:var(--warn-ink);border-radius:9px;padding:8px 10px}
+@media (max-width:1100px){.input-layout{grid-template-columns:1fr}.guide-panel{position:static;order:-1}.guide-body{max-height:none}}
 /* Menu akun (pojok kanan atas) */
 .usermenu{position:relative}.usermenu>summary{list-style:none;display:flex;align-items:center;gap:10px;cursor:pointer;padding:4px 10px 4px 4px;border-radius:999px;border:1px solid transparent;user-select:none}
 .usermenu>summary::-webkit-details-marker{display:none}.usermenu>summary:hover,.usermenu[open]>summary{background:var(--hover);border-color:var(--line)}
@@ -329,6 +352,16 @@ const JS = `
   function aprToggle(){ var on = false; apr.forEach(function(r){ if (r.checked && r.value === '1') on = true; });
     document.querySelectorAll('.approval-only').forEach(function(el){ el.hidden = !on; }); }
   if (apr.length) { apr.forEach(function(r){ r.addEventListener('change', aprToggle); }); aprToggle(); }
+  // Distribusi: daftar operator hanya tampil bila "Operator tertentu"
+  var dis = document.querySelectorAll('[data-distrib]');
+  function disToggle(){ var on = false; dis.forEach(function(r){ if (r.checked && r.value === 'pilih') on = true; });
+    document.querySelectorAll('.distrib-only').forEach(function(el){ el.hidden = !on; }); }
+  if (dis.length) { dis.forEach(function(r){ r.addEventListener('change', disToggle); }); disToggle(); }
+  // Cari kartu form
+  document.querySelectorAll('[data-card-filter]').forEach(function(inp){ inp.addEventListener('input', function(){
+    var v = inp.value.trim().toLowerCase(), box = document.getElementById(inp.getAttribute('data-card-filter'));
+    if (box) box.querySelectorAll('.fpick').forEach(function(c){ c.hidden = v && c.getAttribute('data-name').indexOf(v) < 0; });
+  }); });
 
   // Tooltip grafik: elemen ber-atribut data-tip
   var tip = null;
@@ -605,10 +638,53 @@ const ICON = {
   logout: 'M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10',
   penawaran: 'M5 3h10l4 4v14H5zM14 3v5h5M8 12h8M8 16h5M15.5 15.5l1.5 1.5 3-3',
   chev: 'M6 9l6 6 6-6',
+  catat: 'M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z',
+  sampah: 'M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3',
+  trash: 'M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3',
+  guide: 'M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2V16h5v-.1c0-.8.4-1.5 1-2A6 6 0 0 0 12 3z',
   tampilan: 'M12 3a9 9 0 1 0 0 18c1.1 0 1.6-.8 1.6-1.6 0-.5-.2-.8-.5-1.2-.3-.3-.5-.7-.5-1.2 0-.9.7-1.6 1.6-1.6H16a5 5 0 0 0 5-5c0-4-4-7.4-9-7.4zM7.5 12a1 1 0 1 0 0-2 1 1 0 0 0 0 2zM10.5 8a1 1 0 1 0 0-2 1 1 0 0 0 0 2zM15 8.5a1 1 0 1 0 0-2 1 1 0 0 0 0 2z',
 };
 const icon = (k) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${ICON[k]}"/></svg>`;
 const initials = (n) => String(n || '?').trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
+
+// Panduan per form: teks sederhana -> HTML (# judul, - poin, 1. langkah, ! catatan, **tebal**). Selalu di-escape dulu.
+function guideHtml(text) {
+  const inline = (t) => esc(t).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/\\\*/g, '*');
+  const out = [];
+  let list = null;
+  const close = () => { if (list) { out.push(`</${list}>`); list = null; } };
+  for (const raw of String(text || '').split('\n')) {
+    const line = raw.trim();
+    let m;
+    if (!line) { close(); continue; }
+    if ((m = line.match(/^#+\s*(.+)$/))) { close(); out.push(`<h3>${inline(m[1])}</h3>`); } else if ((m = line.match(/^[-*•]\s+(.+)$/))) {
+      if (list !== 'ul') { close(); out.push('<ul>'); list = 'ul'; }
+      out.push(`<li>${inline(m[1])}</li>`);
+    } else if ((m = line.match(/^\d+[.)]\s+(.+)$/))) {
+      if (list !== 'ol') { close(); out.push('<ol>'); list = 'ol'; }
+      out.push(`<li>${inline(m[1])}</li>`);
+    } else if ((m = line.match(/^!\s*(.+)$/))) { close(); out.push(`<p class="g-tip">${inline(m[1])}</p>`); } else { close(); out.push(`<p>${inline(line)}</p>`); }
+  }
+  close();
+  return out.join('');
+}
+// Panduan umum bila admin belum menulis panduan untuk form itu
+function defaultGuide(f) {
+  const req = (f.fields || []).filter((x) => x.required && x.type !== 'section').length;
+  return `# Langkah mengisi
+1. Isi kolom sesuai urutan.${req ? ` Ada **${req} kolom wajib** (bertanda *).` : ''}
+2. Periksa lagi ejaan nama & angka.
+3. Klik **${f.approval ? 'Simpan & ajukan persetujuan' : 'Simpan & ambil nomor'}**.
+# Setelah tersimpan
+${f.approval ? '- Data menunggu keputusan penyetuju. Nomor resmi keluar setelah disetujui.' : '- Nomor resmi langsung keluar dan tidak bisa dipakai data lain.'}
+- Salah isi? Buka datanya lalu **Ubah isian**.
+- Batal dipakai? **Batalkan** dengan alasan; nomornya tetap tercatat.
+! Admin belum menulis panduan khusus untuk form ini.`;
+}
+function guidePanel(f) {
+  return `<aside class="guide-panel" aria-label="Panduan pengisian"><details open><summary>${icon('guide')}<span>Panduan pengisian</span></summary>
+<div class="guide-body">${guideHtml(f.guide_text || defaultGuide(f))}</div></details></aside>`;
+}
 
 function layout(ctx, { title, active = '', body, inbox = 0, chat = 0, office = '', approvals = null, addons = {} }) {
   const u = ctx.user;
@@ -624,23 +700,25 @@ ${nav('/', 'Beranda', 'home')}
 ${nav('/inbox', 'Kotak Masuk', 'inbox', inbox ? `<span class="count">${inbox}</span>` : '')}
 ${approvals != null ? nav('/persetujuan', 'Persetujuan', 'approvals', approvals ? `<span class="count" data-approvals>${approvals}</span>` : '') : ''}
 ${nav('/chat', 'Chat', 'chat', `<span class="count" data-chat-total${chat ? '' : ' hidden'}>${chat}</span>`)}
+${can(u, 'operator') ? nav('/catat', 'Catat Data', 'catat') : ''}
 ${nav('/data', 'Semua Data', 'data')}
-${nav('/forms', 'Form &amp; Layanan', 'forms')}
+${canReport(u) ? nav('/forms', 'Form &amp; Layanan', 'forms') : ''}
 ${addons.penawaran ? nav('/penawaran', 'Penawaran', 'penawaran') : ''}
-${nav('/rekap', 'Rekap &amp; Laporan', 'rekap')}
+${canReport(u) ? nav('/rekap', 'Rekap &amp; Laporan', 'rekap') : ''}
 <div class="grp">Kelola</div>
 ${can(u, 'admin') ? nav('/users', 'Pengguna', 'users') : ''}
 ${can(u, 'admin') ? nav('/settings', 'Pengaturan', 'settings') : ''}
 ${can(u, 'admin') ? nav('/backup', 'Backup', 'backup') : ''}
 ${can(u, 'admin') ? nav('/audit', 'Log Aktivitas', 'audit') : ''}
+${u.is_owner ? nav('/sampah', 'Data Terhapus', 'sampah') : ''}
 ${nav('/akses', 'Cara Akses', 'akses')}
 ${nav('/panduan', 'Panduan', 'panduan')}
 <div class="ver">SIPA ${VERSION}</div>
 </nav><main class="main">
 <div class="top"><h1>${esc(title)}</h1>
 <div class="who"><details class="usermenu"><summary aria-label="Menu akun ${esc(u.name)}"><span class="avatar" aria-hidden="true">${esc(initials(u.name))}</span>
-<span class="nm">${esc(u.name)}<small>${esc(ROLE_LABEL[u.role])}</small></span><span class="chev">${icon('chev')}</span></summary>
-<div class="um-pop" role="menu"><div class="um-head"><span class="avatar" aria-hidden="true">${esc(initials(u.name))}</span><div><b>${esc(u.name)}</b><small>${esc(u.username || '')} · ${esc(ROLE_LABEL[u.role])}</small></div></div>
+<span class="nm">${esc(u.name)}<small>${u.is_owner ? 'Admin utama' : esc(ROLE_LABEL[u.role])}</small></span><span class="chev">${icon('chev')}</span></summary>
+<div class="um-pop" role="menu"><div class="um-head"><span class="avatar" aria-hidden="true">${esc(initials(u.name))}</span><div><b>${esc(u.name)}</b><small>${esc(u.username || '')} · ${u.is_owner ? 'Admin utama' : esc(ROLE_LABEL[u.role])}</small></div></div>
 <a class="um-item" role="menuitem" href="/account">${icon('account')}Akun saya &amp; password</a>
 <a class="um-item" role="menuitem" href="/account#tampilan">${icon('tampilan')}Tampilan</a>
 <div class="um-sep"></div>
@@ -726,4 +804,4 @@ function pager(base, page, pages) {
   return `<div class="pager">${page > 1 ? link(page - 1, '‹ Sebelumnya') : ''}<span class="small muted">Halaman ${page} dari ${pages}</span>${page < pages ? link(page + 1, 'Berikutnya ›') : ''}</div>`;
 }
 
-module.exports = { CSS: CSS + THEME_CSS, JS, THEMES, themeId, themeClass, themePicker, officeTheme, badge, layout, bare, publicPage, renderFields, pager, flashHtml, fmtDate };
+module.exports = { CSS: CSS + THEME_CSS, JS, icon, guideHtml, guidePanel, THEMES, themeId, themeClass, themePicker, officeTheme, badge, layout, bare, publicPage, renderFields, pager, flashHtml, fmtDate };

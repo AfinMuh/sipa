@@ -31,6 +31,15 @@ Yang dilakukan instalasi otomatis:
 
 Data: `%LOCALAPPDATA%\SIPA\data\sipa.db` · Backup harian: `Documents\SIPA_Backup` · Log: `%LOCALAPPDATA%\SIPA\data\sipa.log`
 
+### Operator, distribusi form & panduan
+
+- Operator hanya mengisi form. Menu **Catat Data** menampilkan kartu form yang dibagikan ke dia; klik kartu untuk mengisi.
+- Admin mengatur siapa yang memakai form di **Ubah form → Distribusi** (semua operator atau operator tertentu).
+- Tiap form punya **panduan untuk operator** yang tampil di samping form saat diisi.
+- Laporan, rekap, dan detail form dibuka admin & viewer.
+- Hanya **admin utama** (satu orang, bisa diserahkan di Pengguna) yang bisa menghapus data. Data terhapus bisa dipulihkan dari **Data Terhapus**; nomornya tidak dipakai ulang.
+- Kantor baru otomatis punya satu **form contoh** lengkap untuk berlatih.
+
 ### Tampilan
 
 Lima pilihan tampilan: **Standar**, **Gelap zamrud**, **Kaca** (terang transparan, menu ikon ramping), **Neon malam**, dan **Bento cerah**.

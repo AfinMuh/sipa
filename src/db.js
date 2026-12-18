@@ -46,6 +46,7 @@ CREATE TABLE IF NOT EXISTS users (
   password_hash TEXT NOT NULL,
   role TEXT NOT NULL CHECK (role IN ('admin','operator','viewer')),
   active INTEGER NOT NULL DEFAULT 1,
+  is_owner INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL,
   last_login_at TEXT
 );
@@ -76,6 +77,9 @@ CREATE TABLE IF NOT EXISTS forms (
   one_per_device INTEGER NOT NULL DEFAULT 0,
   approval INTEGER NOT NULL DEFAULT 0,
   approvers_json TEXT,
+  distrib_json TEXT,
+  guide_text TEXT,
+  is_sample INTEGER NOT NULL DEFAULT 0,
   created_by INTEGER,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
@@ -122,6 +126,16 @@ CREATE INDEX IF NOT EXISTS idx_audit_entity ON audit_log(entity, entity_id);
 CREATE INDEX IF NOT EXISTS idx_audit_time ON audit_log(created_at);
 -- Chat antar petugas. Ruang 'all' (id 1) = semua petugas aktif, anggotanya implisit.
 -- 'dm' = 2 orang (dm_key "idKecil:idBesar"), 'group' = anggota di chat_members.
+-- Data yang dihapus admin utama: salinan utuh, bisa dipulihkan. Nomor resmi tidak dipakai ulang.
+CREATE TABLE IF NOT EXISTS records_trash (
+  id INTEGER PRIMARY KEY,
+  record_id INTEGER NOT NULL,
+  form_id INTEGER NOT NULL,
+  record_json TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  deleted_by INTEGER REFERENCES users(id),
+  deleted_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS chat_rooms (
   id INTEGER PRIMARY KEY,
   kind TEXT NOT NULL CHECK (kind IN ('all','dm','group')),
@@ -244,6 +258,15 @@ function migrate() {
   if (!has('forms', 'approval')) db.exec('ALTER TABLE forms ADD COLUMN approval INTEGER NOT NULL DEFAULT 0');
   if (!has('forms', 'approvers_json')) db.exec('ALTER TABLE forms ADD COLUMN approvers_json TEXT');
   if (!has('users', 'theme')) db.exec('ALTER TABLE users ADD COLUMN theme TEXT'); // tampilan pilihan akun (kosong = ikuti kantor)
+  // v0.7: distribusi form ke operator, panduan per form, form contoh, admin utama
+  if (!has('forms', 'distrib_json')) db.exec('ALTER TABLE forms ADD COLUMN distrib_json TEXT');
+  if (!has('forms', 'guide_text')) db.exec('ALTER TABLE forms ADD COLUMN guide_text TEXT');
+  if (!has('forms', 'is_sample')) db.exec('ALTER TABLE forms ADD COLUMN is_sample INTEGER NOT NULL DEFAULT 0');
+  if (!has('users', 'is_owner')) db.exec('ALTER TABLE users ADD COLUMN is_owner INTEGER NOT NULL DEFAULT 0');
+  // Selalu ada tepat satu admin utama (bila ada admin): admin aktif paling awal
+  if (!db.prepare('SELECT 1 FROM users WHERE is_owner = 1').get()) {
+    db.prepare("UPDATE users SET is_owner = 1 WHERE id = (SELECT id FROM users WHERE role = 'admin' AND active = 1 ORDER BY id LIMIT 1)").run();
+  }
   // v0.4: status 'menunggu' + kolom persetujuan -> bangun ulang tabel records (data & id tetap)
   const sql = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'records'").get().sql;
   if (!sql.includes("'menunggu'")) {

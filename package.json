@@ -1,6 +1,6 @@
 {
   "name": "sipa-app",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "SIPA - pencatatan & penomoran resmi kantor (LAN)",
   "scripts": {
     "vendor": "node scripts/vendor.mjs",

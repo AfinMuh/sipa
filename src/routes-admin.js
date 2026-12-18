@@ -70,9 +70,25 @@ function build({ log, shutdownKey, onShutdown }) {
   });
 
   const need = (c, role) => { if (!auth.can(c.user, role)) throw new HttpError(403, 'Anda tidak punya akses ke halaman ini.'); };
-  const inboxCount = () => db.q("SELECT COUNT(*) AS n FROM records WHERE status = 'baru'").get().n;
+  // Operator hanya melihat & mengisi form yang dibagikan ke dia (Form → Distribusi)
+  const inboxCount = (u) => {
+    const ids = F.allowedFormIds(u);
+    if (ids && !ids.length) return 0;
+    return db.q(`SELECT COUNT(*) AS n FROM records WHERE status = 'baru'${ids ? ` AND form_id IN (${ids.join(',')})` : ''}`).get().n;
+  };
+  // Laporan, rekap & pengelolaan form: admin & viewer. Operator cukup mengisi.
+  const needReports = (c) => { if (!auth.canReport(c.user)) throw new HttpError(403, 'Operator hanya bisa mengisi form. Laporan dibuka oleh admin atau viewer.'); };
+  const needUse = (c, f) => {
+    if (!F.canUse(c.user, f)) throw new HttpError(403, auth.can(c.user, 'operator') ? 'Form ini tidak dibagikan ke akun Anda. Hubungi admin.' : 'Anda tidak punya akses ke halaman ini.');
+  };
+  // Lihat data: semua kecuali operator, yang hanya boleh data form miliknya / yang harus ia setujui / yang ia buat
+  const needSee = (c, r, f) => {
+    if (c.user.role !== 'operator' || F.canUse(c.user, f) || r.created_by === c.user.id || (f.approval && A.canApprove(c.user, f).ok)) return;
+    throw new HttpError(403, 'Data ini dari form yang tidak dibagikan ke akun Anda.');
+  };
+  const needOwner = (c) => { if (!c.user.is_owner) throw new HttpError(403, 'Hanya admin utama yang bisa melakukan ini.'); };
   const page = (c, title, active, body) => c.html(ui.layout(c, {
-    title, active, body, inbox: inboxCount(), chat: chat.unreadTotal(c.user.id), office: db.getSetting('office_name', ''),
+    title, active, body, inbox: inboxCount(c.user), chat: chat.unreadTotal(c.user.id), office: db.getSetting('office_name', ''),
     approvals: A.showMenu(c.user) ? A.pendingCount(c.user) : null,
     addons: { penawaran: addons.enabled('penawaran') },
   }));
@@ -99,7 +115,7 @@ function build({ log, shutdownKey, onShutdown }) {
   // Update aplikasi dari GitHub Releases (src/routes-update.js, domain di src/update.js)
   require('./routes-update').register(app, { page, need, isLocal, log });
   // Laporan per form (src/routes-report.js) & persetujuan + delegasi (src/routes-approval.js)
-  routesReport.register(app, { page });
+  routesReport.register(app, { page, needReports });
   // Add-on Penawaran (src/routes-quote.js, domain src/quotes.js, cetak src/quote-print.js)
   require('./routes-quote').register(app, { page, need });
   const approvalRoutes = require('./routes-approval');
@@ -116,14 +132,16 @@ function build({ log, shutdownKey, onShutdown }) {
       || (b.get('password') !== b.get('password2') ? 'Konfirmasi password tidak sama.' : null);
     if (err) return c.html(ui.bare('Setup SIPA', setupForm(v, err)));
     db.tx(() => {
-      const id = db.q(`INSERT INTO users (username, name, password_hash, role, created_at) VALUES (?, ?, ?, 'admin', ?)`)
+      const id = db.q(`INSERT INTO users (username, name, password_hash, role, is_owner, created_at) VALUES (?, ?, ?, 'admin', 1, ?)`)
         .run(v.username, v.name, auth.hashPassword(b.get('password')), new Date().toISOString().slice(0, 19).replace('T', ' ')).id;
       db.setSettings({ office_name: v.office_name, office_address: v.office_address });
       db.audit(id, 'setup.complete', 'user', id, null, c.ip);
+      // Kantor baru dapat satu form contoh lengkap untuk berlatih
+      F.saveForm(TEMPLATES.SAMPLE, id, null, c.ip);
     });
     const r = auth.login(v.username, b.get('password'), c.ip);
     c.setCookie(COOKIE, r.token);
-    c.redirect('/', 'Setup selesai. Langkah berikutnya: buat form pertama Anda.');
+    c.redirect('/', 'Setup selesai. Sudah ada satu form contoh untuk berlatih; buat form Anda sendiri di Form & Layanan.');
   });
 
   function setupForm(v, err) {
@@ -168,7 +186,45 @@ ${err ? `<div class="flash err">${esc(err)}</div>` : ''}
   });
 
   // ------------------------------------------------------------------ beranda
+  // Kartu form untuk dipilih (Catat data)
+  function formCards(c, forms) {
+    if (!forms.length) {
+      return `<div class="card empty">${auth.can(c.user, 'admin') ? 'Belum ada form aktif. <a href="/forms/new">Buat form</a>.'
+        : 'Belum ada form yang dibagikan ke akun Anda. Minta admin membagikan form di <b>Form &amp; Layanan → Ubah form → Distribusi</b>.'}</div>`;
+    }
+    const mine = Object.fromEntries(db.q(`SELECT form_id, COUNT(*) AS n FROM records WHERE created_by = ? AND substr(created_at, 1, 10) = ? GROUP BY form_id`)
+      .all(c.user.id, today()).map((x) => [x.form_id, x.n]));
+    return `${forms.length > 6 ? '<div class="fpick-search"><input type="search" placeholder="Cari form..." data-card-filter="fpicks" aria-label="Cari form"></div>' : ''}
+<div class="fpicks" id="fpicks">${forms.map((f) => `<a class="fpick" href="/forms/${f.id}/input" data-name="${esc(f.title.toLowerCase())}">
+<span class="fc-ic" aria-hidden="true">${esc((f.title.replace(/^contoh:\s*/i, '').trim()[0] || '?').toUpperCase())}</span>
+<span class="fc-b"><b>${esc(f.title)}</b>${f.description ? `<small>${esc(f.description)}</small>` : ''}
+<span class="fc-m">${f.is_sample ? '<span class="badge b-menunggu">Contoh</span>' : ''}${f.approval ? '<span class="badge b-menunggu">Perlu persetujuan</span>' : ''}${f.is_public ? '<span class="badge b-pub">Publik</span>' : ''}
+<span class="mono small">${f.approval ? 'nomor setelah disetujui' : `berikutnya ${esc(F.nextNumberPreview(f))}`}</span>${mine[f.id] ? `<span class="small">· hari ini ${mine[f.id]} oleh Anda</span>` : ''}</span></span>
+<span class="fc-go" aria-hidden="true">›</span></a>`).join('')}</div>`;
+  }
+  app.get('/catat', (c) => {
+    need(c, 'operator');
+    page(c, 'Catat Data', 'catat', `<p class="muted">Pilih form yang akan diisi. Panduan pengisian tampil di samping form.</p>${formCards(c, F.formsForUser(c.user))}`);
+  });
+
   app.get('/', (c) => {
+    if (c.user.role === 'operator') {
+      const forms = F.formsForUser(c.user);
+      const ids = F.allowedFormIds(c.user);
+      const t = today();
+      const myToday = db.q("SELECT COUNT(*) AS n FROM records WHERE created_by = ? AND substr(created_at, 1, 10) = ?").get(c.user.id, t).n;
+      const baru = inboxCount(c.user);
+      const appr = A.involved(c.user) ? A.pendingCount(c.user) : null;
+      const recent = F.listRecords({ formIds: ids, perPage: 8 }).rows;
+      return page(c, 'Beranda', 'home', `<div class="grid g3 kpis">
+<div class="stat"><span class="stat-l">Saya catat hari ini</span><b>${C.fmtN(myToday)}</b></div>
+<a class="stat link${baru ? ' k-warn' : ''}" href="/inbox"><span class="stat-l">Isian publik menunggu</span><b>${C.fmtN(baru)}</b><small>Buka Kotak Masuk ›</small></a>
+${appr != null ? `<a class="stat link${appr ? ' k-warn' : ''}" href="/persetujuan"><span class="stat-l">Menunggu persetujuan saya</span><b>${C.fmtN(appr)}</b><small>Buka Persetujuan ›</small></a>`
+    : `<div class="stat"><span class="stat-l">Form untuk saya</span><b>${C.fmtN(forms.length)}</b></div>`}
+</div>
+<div class="card"><div class="card-h"><h2>Catat data</h2><span class="muted small">pilih form</span></div>${formCards(c, forms)}</div>
+<div class="card"><div class="card-h"><h2>Data terbaru</h2><a class="small" href="/data">Lihat semua ›</a></div>${recordsTable(recent, { showForm: true })}</div>`);
+    }
     const t = today();
     const m = thisMonth();
     const n = (sql, ...a) => db.q(sql).get(...a).n;
@@ -183,7 +239,8 @@ ${err ? `<div class="flash err">${esc(err)}</div>` : ''}
     const appr = A.involved(c.user) ? A.pendingCount(c.user) : null;
     const ov = R.overview({ from: R.addDays(t, -29), to: t });
     const body = `
-${!forms.length ? `<div class="card"><h2>Mulai dari sini</h2><ol>
+${!forms.some((f) => !f.is_sample) && auth.can(c.user, 'admin') ? `<div class="card"><h2>Mulai dari sini</h2><ol>
+<li>Coba dulu <b>form contoh</b> di bawah (Catat data): isi, lihat nomor keluar, cetak bukti.</li>
 <li>Buat form pertama dari template di <a href="/forms/new">Form &amp; Layanan → Buat form</a>.</li>
 <li>Tambahkan akun petugas di <a href="/users">Pengguna</a>.</li>
 <li>Buka <a href="/akses">Cara Akses</a> untuk alamat yang diketik di PC lain.</li></ol></div>` : ''}
@@ -203,9 +260,8 @@ ${C.hbars(ov.perForm.map((x) => ({ label: x.title, v: x.n })), { unit: 'data' })
 <div class="card"><div class="card-h"><h2>Status</h2><span class="muted small">30 hari terakhir</span></div>${C.segbar(routesReport.STATUS_PARTS(ov.status))}</div>
 </div>
 <div class="grid g2">
-<div class="card"><h2>Catat data</h2>${forms.filter((f) => f.is_active).length
-    ? `<div class="actions">${forms.filter((f) => f.is_active).map((f) => `<a class="btn" href="/forms/${f.id}/input">+ ${esc(f.title)}</a>`).join('')}</div>`
-    : '<p class="muted">Belum ada form aktif.</p>'}</div>
+<div class="card"><div class="card-h"><h2>Catat data</h2>${auth.can(c.user, 'operator') ? '<a class="small" href="/catat">Semua form ›</a>' : ''}</div>${auth.can(c.user, 'operator')
+    ? formCards(c, F.formsForUser(c.user).slice(0, 4)) : '<p class="muted small">Viewer hanya melihat data &amp; laporan.</p>'}</div>
 <div class="card"><h2>Alamat akses</h2><p class="small muted">Ketik di browser PC lain:</p>
 <div class="urlbox">${esc(net.staffUrl())}</div><p class="small" style="margin-top:8px"><a href="/akses">Lihat semua alamat &amp; QR</a></p></div>
 </div>
@@ -261,27 +317,30 @@ ${status ? `<div><label class="small">Status</label><select name="status">${opt(
 
   // ------------------------------------------------------------------ kotak masuk & semua data
   app.get('/inbox', (c) => {
-    const list = F.listRecords({ status: 'baru', page: Math.max(1, Number(c.query.get('page')) || 1) });
+    const list = F.listRecords({ status: 'baru', formIds: F.allowedFormIds(c.user), page: Math.max(1, Number(c.query.get('page')) || 1) });
     page(c, 'Kotak Masuk', 'inbox', `<p class="muted">Isian dari form publik yang belum diproses. Buka satu per satu untuk
 <b>Proses</b> (dapat nomor resmi) atau <b>Tolak</b>.</p>${recordsTable(list.rows, { showForm: true })}${ui.pager('/inbox', list.page, list.pages)}`);
   });
 
   app.get('/data', (c) => {
-    const forms = F.listForms();
+    const ids = F.allowedFormIds(c.user);
+    const forms = F.listForms().filter((x) => !ids || ids.includes(x.id));
     const f = filtersFrom(c);
-    const list = F.listRecords({ ...f, formId: c.query.get('form') || null });
+    const list = F.listRecords({ ...f, formIds: ids, formId: c.query.get('form') || null });
     page(c, 'Semua Data', 'data', `${filterBar(c, '/data', { forms })}
 <p class="small muted">${list.total} data</p>${recordsTable(list.rows, { showForm: true })}${ui.pager('/data' + keepQuery(c), list.page, list.pages)}`);
   });
 
   // ------------------------------------------------------------------ form & layanan
   app.get('/forms', (c) => {
+    if (c.user.role === 'operator') return c.redirect('/catat');
     const forms = F.listForms();
     const isAdmin = auth.can(c.user, 'admin');
     page(c, 'Form & Layanan', 'forms', `
 ${isAdmin ? '<div class="actions" style="margin-bottom:14px"><a class="btn pri" href="/forms/new">+ Buat form</a></div>' : ''}
 ${forms.length ? `<div class="tablewrap"><table><thead><tr><th>Form</th><th>Jenis</th><th>Nomor berikutnya</th><th class="num">Tercatat</th><th class="num">Menunggu</th><th></th></tr></thead><tbody>
-${forms.map((f) => `<tr><td><a href="/forms/${f.id}"><b>${esc(f.title)}</b></a>${f.is_active ? '' : ' <span class="badge b-ditolak">nonaktif</span>'}</td>
+${forms.map((f) => `<tr><td><a href="/forms/${f.id}"><b>${esc(f.title)}</b></a>${f.is_sample ? ' <span class="badge b-menunggu">Contoh</span>' : ''}${f.is_active ? '' : ' <span class="badge b-ditolak">nonaktif</span>'}
+<div class="small muted">${f.distrib_json ? `Dibagikan ke ${F.parseIds(f.distrib_json).length} operator` : 'Semua operator'}</div></td>
 <td>${f.is_public ? '<span class="badge b-pub">Publik + QR</span>' : '<span class="badge b-int">Internal</span>'}${f.approval ? ' <span class="badge b-menunggu">Perlu persetujuan</span>' : ''}</td>
 <td class="mono small">${esc(F.nextNumberPreview(f))}</td><td class="num">${f.n_tercatat}</td><td class="num">${(f.n_baru + f.n_menunggu) || ''}</td>
 <td class="actions">${f.is_active && auth.can(c.user, 'operator') ? `<a class="btn sm" href="/forms/${f.id}/input">+ Catat</a>` : ''}
@@ -308,12 +367,16 @@ ${isAdmin ? `<a class="btn sm" href="/forms/${f.id}/edit">Ubah</a>` : ''}</td></
       consent_text: b.get('consent_text'), open_at: fromDatetimeLocal(b.get('open_at')), close_at: fromDatetimeLocal(b.get('close_at')),
       max_responses: b.get('max_responses'), one_per_device: b.get('one_per_device') === '1', fields,
       approval: b.get('approval') === '1', approvers: b.getAll('approvers'),
+      distrib_all: b.get('distrib') !== 'pilih', distrib: b.getAll('distrib_users'), guide_text: b.get('guide_text'),
     };
   }
 
   function editorPage(c, { def, fields, formId = null, error = null, hasData = false }) {
     const sel = (name, opts, cur) => `<select id="${name}" name="${name}">${opts.map(([v, l]) => `<option value="${v}"${String(cur) === v ? ' selected' : ''}>${l}</option>`).join('')}</select>`;
     const val = (k, d = '') => esc(def[k] ?? d);
+    const distribAll = def.distrib_all !== undefined ? def.distrib_all : !def.distrib;
+    const distribIds = (def.distrib_all !== undefined ? def.distrib : def.distrib || []).map(Number);
+    const operators = db.q("SELECT id, name, username FROM users WHERE active = 1 AND role = 'operator' ORDER BY name").all();
     const body = `${error ? `<div class="flash err">${esc(error)}</div>` : ''}
 ${hasData ? '<div class="flash warn">Form ini sudah punya data. Field yang dihapus tidak hilang dari data lama, hanya disembunyikan dari form.</div>' : ''}
 <form id="form-editor" method="post" action="${formId ? `/forms/${formId}/edit` : '/forms/new'}">
@@ -339,6 +402,20 @@ ${hasData ? '<div class="flash warn">Form ini sudah punya data. Field yang dihap
 <div class="approval-only field" style="margin-top:10px"><label>Penyetuju <span class="req">*</span></label>
 <p class="help">Salah satu dari mereka cukup. Penyetuju bisa mewakilkan (delegasi) ke akun lain lewat menu Persetujuan.</p>
 <div class="checks">${db.q('SELECT id, name, role FROM users WHERE active = 1 ORDER BY name').all().map((u) => `<label class="choice"><input type="checkbox" name="approvers" value="${u.id}"${(def.approvers || []).map(Number).includes(u.id) ? ' checked' : ''}> <span>${esc(u.name)} <span class="muted small">${esc(auth.ROLE_LABEL[u.role])}</span></span></label>`).join('')}</div></div>
+</div>
+<div class="card"><h2>Distribusi ke operator</h2>
+<p class="help">Operator hanya melihat &amp; mengisi form yang dibagikan ke dia. Admin selalu bisa memakai semua form.</p>
+<label class="choice"><input type="radio" name="distrib" value="semua"${distribAll ? ' checked' : ''} data-distrib>
+<span><b>Semua operator</b> — termasuk operator yang ditambahkan nanti.</span></label>
+<label class="choice"><input type="radio" name="distrib" value="pilih"${distribAll ? '' : ' checked'} data-distrib>
+<span><b>Operator tertentu</b> — pilih siapa saja.</span></label>
+<div class="distrib-only field" style="margin-top:10px">${operators.length ? `<div class="checks">${operators.map((u) => `<label class="choice"><input type="checkbox" name="distrib_users" value="${u.id}"${distribIds.includes(u.id) ? ' checked' : ''}> <span>${esc(u.name)} <span class="muted small">${esc(u.username)}</span></span></label>`).join('')}</div>`
+    : '<p class="small muted">Belum ada akun operator aktif. Tambahkan di <a href="/users">Pengguna</a>.</p>'}</div>
+</div>
+<div class="card"><h2>Panduan untuk operator</h2>
+<p class="help">Tampil di samping form saat operator mengisi. Kosong = panduan umum otomatis.
+Format: baris <b># Judul</b>, daftar <b>- poin</b> atau <b>1. langkah</b>, <b>**tebal**</b>, baris <b>! catatan penting</b>.</p>
+<div class="field"><textarea id="guide_text" name="guide_text" rows="10" maxlength="6000" placeholder="# Sebelum mengisi&#10;- Siapkan dokumen ...&#10;# Langkah&#10;1. ...">${val('guide_text')}</textarea></div>
 </div>
 <div class="card pub-only"><h2>Pengaturan form publik</h2>
 <div class="row"><div class="field"><label for="reg_prefix">Awalan kode pendaftaran</label><input id="reg_prefix" type="text" name="reg_prefix" value="${val('reg_prefix', 'REG')}" maxlength="8"></div>
@@ -405,6 +482,7 @@ ${hasData ? '<div class="flash warn">Form ini sudah punya data. Field yang dihap
   });
 
   app.get('/forms/:id', (c) => {
+    needReports(c);
     const f = formOr404(c.params.id);
     const filters = filtersFrom(c);
     const list = F.listRecords({ ...filters, formId: f.id });
@@ -424,6 +502,8 @@ ${f.is_public ? `<a class="btn" href="/forms/${f.id}/poster">Cetak QR A4</a>` : 
 ${auth.can(c.user, 'admin') ? `<a class="btn" href="/forms/${f.id}/edit">Ubah form</a><a class="btn" href="/forms/${f.id}/teks-cetak">Teks cetak</a>
 <form method="post" action="/forms/${f.id}/toggle" data-confirm="${f.is_active ? 'Nonaktifkan form ini? Data lama tetap ada.' : 'Aktifkan form ini?'}"><button class="btn ${f.is_active ? 'bad' : ''}" type="submit">${f.is_active ? 'Nonaktifkan' : 'Aktifkan'}</button></form>` : ''}
 </div>
+${f.is_sample ? '<div class="flash warn">Ini <b>form contoh</b> untuk berlatih. Nonaktifkan bila sudah tidak perlu; data latihannya bisa dihapus admin utama.</div>' : ''}
+<p class="small muted">Dipakai oleh: <b>${f.distrib ? esc(db.q(`SELECT name FROM users WHERE id IN (${f.distrib.join(',') || 0}) ORDER BY name`).all().map((u) => u.name).join(', ')) : 'semua operator'}</b></p>
 <p class="small muted">${f.approval ? `<span class="badge b-menunggu">Perlu persetujuan</span> Penyetuju: ${esc(A.approverNames(f).join(', '))} · ` : ''}${f.is_public ? `Form publik: <span class="mono">${esc(net.publicUrl())}/f/${esc(f.slug)}</span> · ` : ''}Nomor berikutnya: <span class="preview-num">${esc(F.nextNumberPreview(f))}</span>${f.is_active ? '' : ' · <b>Nonaktif</b>'}</p>
 <div class="tabs">${tab('', 'Semua')}${f.is_public ? tab('baru', 'Baru') : ''}${f.approval || counts.menunggu ? tab('menunggu', 'Menunggu persetujuan') : ''}${tab('tercatat', 'Tercatat')}${f.is_public || f.approval || counts.ditolak ? tab('ditolak', 'Ditolak') : ''}${tab('batal', 'Batal')}</div>
 ${filterBar(c, `/forms/${f.id}`, { status: false }).replace('</form>', `${filters.status ? `<input type="hidden" name="status" value="${esc(filters.status)}">` : ''}</form>`)}
@@ -432,6 +512,7 @@ ${recordsTable(list.rows, { form: f })}${ui.pager(`/forms/${f.id}${keepQuery(c)}
   });
 
   app.get('/forms/:id/export', (c) => {
+    needReports(c);
     const f = formOr404(c.params.id);
     const { rows } = F.exportRows(f.id, filtersFrom(c));
     const buf = buildXlsx([{ name: f.title, rows }]);
@@ -442,6 +523,7 @@ ${recordsTable(list.rows, { form: f })}${ui.pager(`/forms/${f.id}${keepQuery(c)}
 
   app.get('/forms/:id/poster', async (c) => {
     const f = formOr404(c.params.id);
+    if (c.user.role === 'operator') needUse(c, f);
     if (!f.is_public) throw new HttpError(400, 'Poster QR hanya untuk form publik.');
     c.html(await posterA4(f, db.getSettings(), net.publicUrl(), `/forms/${f.id}`,
       auth.can(c.user, 'admin') ? `/forms/${f.id}/teks-cetak` : null));
@@ -481,23 +563,30 @@ ${f.is_public ? `<a class="btn" href="/forms/${f.id}/poster">Lihat poster</a>` :
 
   // ------------------------------------------------------------------ input petugas
   function inputPage(c, f, values = {}, errors = {}, message = null, recordId = null) {
-    page(c, recordId ? `Ubah data` : `Catat: ${f.title}`, 'forms', `
+    page(c, recordId ? `Ubah data` : `Catat: ${f.title}`, c.user.role === 'admin' ? 'forms' : 'catat', `
 ${message ? `<div class="flash err">${esc(message)}</div>` : ''}
+${f.is_sample && !recordId ? '<div class="flash warn">Ini <b>form contoh</b> untuk berlatih. Silakan isi sebebasnya; nomornya terpisah dari form sungguhan.</div>' : ''}
+<div class="input-layout"><div class="input-main">
 ${recordId ? '' : f.approval
     ? `<div class="flash warn">Form ini butuh persetujuan (${esc(A.approverNames(f).join(', '))}). Nomor resmi diberikan setelah disetujui.</div>`
     : `<p class="muted">Nomor yang akan didapat: <span class="preview-num">${esc(F.nextNumberPreview(f))}</span> (final saat disimpan)</p>`}
-<div class="card" style="max-width:760px"><form method="post" action="${recordId ? `/records/${recordId}/edit` : `/forms/${f.id}/input`}" novalidate>
+<div class="card"><form method="post" action="${recordId ? `/records/${recordId}/edit` : `/forms/${f.id}/input`}" novalidate>
 ${ui.renderFields(f, values, errors)}
 <div class="actions"><button class="btn pri" type="submit">${recordId ? 'Simpan perubahan' : f.approval ? 'Simpan &amp; ajukan persetujuan' : 'Simpan &amp; ambil nomor'}</button>
-<a class="btn" href="${recordId ? `/records/${recordId}` : `/forms/${f.id}`}">Batal</a></div></form></div>`);
+<a class="btn" href="${recordId ? `/records/${recordId}` : auth.canReport(c.user) ? `/forms/${f.id}` : '/catat'}">Batal</a></div></form></div></div>
+${ui.guidePanel(f)}</div>`);
   }
   app.get('/forms/:id/input', (c) => {
     need(c, 'operator');
-    inputPage(c, formOr404(c.params.id));
+    const f = formOr404(c.params.id);
+    needUse(c, f);
+    if (!f.is_active) return c.redirect(auth.canReport(c.user) ? `/forms/${f.id}` : '/catat', 'Form ini sedang nonaktif.', 'err');
+    inputPage(c, f);
   });
   app.post('/forms/:id/input', (c) => {
     need(c, 'operator');
     const f = formOr404(c.params.id);
+    needUse(c, f);
     const raw = F.answersFromBody(f, c.body);
     try {
       const r = F.createInternal(f.id, raw, c.user.id, c.ip);
@@ -512,12 +601,13 @@ ${ui.renderFields(f, values, errors)}
   app.get('/records/:id', (c) => {
     const r = recordOr404(c.params.id);
     const f = F.getForm(r.form_id, { includeArchived: true });
+    needSee(c, r, f);
     const op = auth.can(c.user, 'operator');
     const history = db.q(`SELECT a.*, u.name FROM audit_log a LEFT JOIN users u ON u.id = a.user_id
       WHERE a.entity = 'record' AND a.entity_id = ? ORDER BY a.id`).all(r.id);
     const LABEL = { 'record.create': 'Dicatat petugas', 'record.submit_public': 'Dikirim lewat form publik', 'record.process': 'Diproses',
       'record.reject': 'Ditolak', 'record.void': 'Dibatalkan', 'record.edit': 'Diubah', 'record.submit_approval': 'Diverifikasi, diajukan persetujuan',
-      'record.approve': 'Disetujui', 'record.approval_reject': 'Ditolak penyetuju' };
+      'record.approve': 'Disetujui', 'record.approval_reject': 'Ditolak penyetuju', 'record.restore': 'Dipulihkan dari data terhapus' };
     const fa = F.getForm(r.form_id);
     const fields = f.fields.filter((x) => x.type !== 'section' && (!x.archived || r.answers[x.field_key] !== undefined));
     const actions = [];
@@ -533,8 +623,17 @@ ${ui.renderFields(f, values, errors)}
       actions.push(`<form method="post" action="/records/${r.id}/void" class="actions" data-confirm="Batalkan data ini? Nomor tetap terpakai dan tidak bisa dipakai ulang.">
 <input type="text" name="reason" placeholder="Alasan pembatalan" required style="width:220px"><button class="btn bad" type="submit">Batalkan</button></form>`);
     }
-    page(c, r.record_number || r.reg_code || `Data #${r.id}`, 'data', `
-<p>${ui.badge(r.status)} <a href="/forms/${f.id}">${esc(f.title)}</a></p>
+    if (c.user.is_owner) {
+      actions.push(`<button class="btn bad" type="button" data-dialog="del-dlg">Hapus data</button>`);
+    }
+    const delDlg = c.user.is_owner ? `<dialog class="dlg" id="del-dlg" aria-labelledby="del-t"><form method="post" action="/records/${r.id}/delete">
+<div class="dlg-b"><span class="dlg-ic">${ui.icon('trash')}</span><div><h2 id="del-t">Hapus data ini?</h2>
+<p>Data hilang dari daftar, laporan, dan rekap. Nomor <b>${esc(r.record_number || r.reg_code || '#' + r.id)}</b> tetap terpakai (tidak diberikan ke data lain).
+Data bisa dipulihkan dari <b>Data Terhapus</b>.</p>
+<div class="field" style="margin-top:10px"><label for="del-reason">Alasan menghapus <span class="req">*</span></label><input id="del-reason" type="text" name="reason" required maxlength="300" placeholder="mis. data latihan / dobel input"></div></div></div>
+<div class="dlg-f"><button class="btn" type="button" data-dialog-close autofocus>Batal</button><button class="btn danger" type="submit">Ya, hapus</button></div></form></dialog>` : '';
+    page(c, r.record_number || r.reg_code || `Data #${r.id}`, 'data', `${delDlg}
+<p>${ui.badge(r.status)} ${auth.canReport(c.user) ? `<a href="/forms/${f.id}">${esc(f.title)}</a>` : esc(f.title)}</p>
 ${approvalRoutes.decisionBox(r, fa, c.user)}
 ${actions.length ? `<div class="card noprint"><div class="actions" style="gap:12px">${actions.join('')}</div></div>` : ''}
 <div class="grid g2">
@@ -568,6 +667,7 @@ ${history.map((h) => {
   app.post('/records/:id/process', (c) => {
     need(c, 'operator');
     const r = recordOr404(c.params.id);
+    needUse(c, F.getForm(r.form_id));
     attempt(c, `/records/${r.id}`, () => {
       const n = F.processRecord(r.id, c.user.id, (c.body.get('note') || '').trim(), c.ip);
       c.redirect(`/records/${r.id}`, n ? `Diproses. Nomor resmi: ${n}` : 'Diproses dan diajukan ke penyetuju.');
@@ -576,6 +676,7 @@ ${history.map((h) => {
   app.post('/records/:id/reject', (c) => {
     need(c, 'operator');
     const r = recordOr404(c.params.id);
+    needUse(c, F.getForm(r.form_id));
     attempt(c, `/records/${r.id}`, () => {
       F.rejectRecord(r.id, c.user.id, c.body.get('reason'), c.ip);
       c.redirect('/inbox', `Isian ${r.reg_code} ditolak.`);
@@ -584,14 +685,42 @@ ${history.map((h) => {
   app.post('/records/:id/void', (c) => {
     need(c, 'operator');
     const r = recordOr404(c.params.id);
+    needUse(c, F.getForm(r.form_id));
     attempt(c, `/records/${r.id}`, () => {
       F.voidRecord(r.id, c.user.id, c.body.get('reason'), c.ip);
       c.redirect(`/records/${r.id}`, `Data ${r.record_number} dibatalkan. Nomor tetap tercatat.`);
     });
   });
+  app.post('/records/:id/delete', (c) => {
+    needOwner(c);
+    const r = recordOr404(c.params.id);
+    attempt(c, `/records/${r.id}`, () => {
+      F.deleteRecord(r.id, c.user.id, c.body.get('reason'), c.ip);
+      c.redirect('/sampah', `Data ${r.record_number || r.reg_code || '#' + r.id} dihapus. Bisa dipulihkan dari halaman ini.`);
+    });
+  });
+  app.get('/sampah', (c) => {
+    needOwner(c);
+    const rows = F.listTrash();
+    page(c, 'Data Terhapus', 'sampah', `<p class="muted">Data yang dihapus admin utama. Nomor resminya tidak dipakai ulang.
+<b>Pulihkan</b> mengembalikan data ke daftar seperti semula.</p>
+${rows.length ? `<div class="tablewrap"><table><thead><tr><th>Nomor</th><th>Form</th><th>Status saat dihapus</th><th>Dihapus</th><th>Alasan</th><th></th></tr></thead><tbody>
+${rows.map((t) => `<tr><td class="mono"><b>${esc(t.record.record_number || t.record.reg_code || '#' + t.record_id)}</b></td><td>${esc(t.form_title || '(form sudah tidak ada)')}</td>
+<td>${ui.badge(t.record.status)}</td><td class="small">${esc(fmtDate(t.deleted_at))}<br>oleh ${esc(t.deleted_by_name || '')}</td><td class="small">${esc(t.reason)}</td>
+<td class="keep"><form method="post" action="/sampah/${t.id}/pulihkan" data-confirm="Pulihkan data ini ke daftar?"><button class="btn sm" type="submit">Pulihkan</button></form></td></tr>`).join('')}
+</tbody></table></div>` : '<div class="card empty">Tidak ada data terhapus.</div>'}`);
+  });
+  app.post('/sampah/:id/pulihkan', (c) => {
+    needOwner(c);
+    attempt(c, '/sampah', () => {
+      const id = F.restoreRecord(c.params.id, c.user.id, c.ip);
+      c.redirect(`/records/${id}`, 'Data dipulihkan.');
+    });
+  });
   app.get('/records/:id/edit', (c) => {
     need(c, 'operator');
     const r = recordOr404(c.params.id);
+    needUse(c, F.getForm(r.form_id));
     if (!['baru', 'menunggu', 'tercatat'].includes(r.status)) throw new HttpError(400, 'Data ini tidak bisa diubah.');
     inputPage(c, F.getForm(r.form_id), r.answers, {}, null, r.id);
   });
@@ -599,6 +728,7 @@ ${history.map((h) => {
     need(c, 'operator');
     const r = recordOr404(c.params.id);
     const f = F.getForm(r.form_id);
+    needUse(c, f);
     const raw = F.answersFromBody(f, c.body);
     try {
       const n = F.editRecord(r.id, raw, c.user.id, c.ip);
@@ -610,12 +740,14 @@ ${history.map((h) => {
   });
   app.get('/records/:id/print', (c) => {
     const r = recordOr404(c.params.id);
+    needSee(c, r, F.getForm(r.form_id));
     c.html(slip(r, F.getForm(r.form_id, { includeArchived: true }), db.getSettings(), `/records/${r.id}`,
       auth.can(c.user, 'admin') ? `/forms/${r.form_id}/teks-cetak` : null));
   });
 
   // ------------------------------------------------------------------ rekap
   app.get('/rekap', (c) => {
+    needReports(c);
     const m = /^\d{4}-\d{2}$/.test(c.query.get('bulan') || '') ? c.query.get('bulan') : thisMonth();
     const r = F.rekap(m);
     const tot = r.perForm.reduce((a, x) => ({ tercatat: a.tercatat + (x.tercatat || 0), publik: a.publik + (x.publik || 0), batal: a.batal + (x.batal || 0) }), { tercatat: 0, publik: 0, batal: 0 });
@@ -637,6 +769,7 @@ ${C.tableView(['Petugas', 'Input', 'Proses publik'], r.perUser.map((u) => [u.nam
 </div>`);
   });
   app.get('/rekap/export', (c) => {
+    needReports(c);
     const m = /^\d{4}-\d{2}$/.test(c.query.get('bulan') || '') ? c.query.get('bulan') : thisMonth();
     const r = F.rekap(m);
     const buf = buildXlsx([
@@ -658,11 +791,13 @@ ${C.tableView(['Petugas', 'Input', 'Proses publik'], r.perUser.map((u) => [u.nam
 <div class="field"><label>Username</label><input type="text" name="username" required></div>
 <div class="field"><label>Password awal</label><input type="text" name="password" required></div>
 <div class="field"><label>Peran</label>${roleSel('role', 'operator')}</div></div>
-<p class="small muted">Admin: semua. Operator: catat, proses, ubah, batalkan. Viewer: lihat &amp; export saja.</p>
+<p class="small muted">Admin: semua pengaturan. Operator: hanya mengisi &amp; memproses form yang dibagikan ke dia. Viewer: lihat data, laporan &amp; export.
+<b>Admin utama</b> (satu orang) satu-satunya yang bisa menghapus data.</p>
 <button class="btn pri" type="submit">Tambah</button></form></div>
 <div class="tablewrap"><table><thead><tr><th>Nama</th><th>Username</th><th>Peran</th><th>Login terakhir</th><th>Aksi</th></tr></thead><tbody>
-${users.map((u) => `<tr${u.active ? '' : ' class="void"'}><td>${esc(u.name)}</td><td class="mono">${esc(u.username)}</td><td>${esc(auth.ROLE_LABEL[u.role])}</td>
-<td class="small">${esc(fmtDate(u.last_login_at)) || '—'}</td><td class="keep">${u.id === c.user.id ? '<span class="small muted">Anda</span>' : `
+${users.map((u) => `<tr${u.active ? '' : ' class="void"'}><td>${esc(u.name)}</td><td class="mono">${esc(u.username)}</td><td>${esc(auth.ROLE_LABEL[u.role])}${u.is_owner ? ' <span class="badge b-tercatat">Admin utama</span>' : ''}
+${c.user.is_owner && !u.is_owner && u.role === 'admin' && u.active ? `<form method="post" action="/users/${u.id}/owner" data-confirm="Serahkan peran admin utama ke ${esc(u.name)}? Anda tetap admin, tetapi tidak bisa lagi menghapus data."><button class="btn sm ghost" type="submit">Jadikan admin utama</button></form>` : ''}</td>
+<td class="small">${esc(fmtDate(u.last_login_at)) || '—'}</td><td class="keep">${u.id === c.user.id ? '<span class="small muted">Anda</span>' : u.is_owner ? '<span class="small muted">Hanya admin utama sendiri yang bisa mengubah akun ini</span>' : `
 <form method="post" action="/users/${u.id}" class="actions">${roleSel('role', u.role)}
 <input type="text" name="password" placeholder="Password baru (opsional)" style="width:170px">
 <label class="small" style="font-weight:400;display:flex;gap:4px;align-items:center"><input type="checkbox" name="active" value="1"${u.active ? ' checked' : ''}> aktif</label>
@@ -687,6 +822,7 @@ ${users.map((u) => `<tr${u.active ? '' : ' class="void"'}><td>${esc(u.name)}</td
     const u = db.q('SELECT * FROM users WHERE id = ?').get(Number(c.params.id));
     if (!u) throw new HttpError(404, 'Pengguna tidak ditemukan.');
     if (u.id === c.user.id) return c.redirect('/users', 'Ubah akun sendiri lewat Akun Saya.', 'err');
+    if (u.is_owner) return c.redirect('/users', 'Akun admin utama tidak bisa diubah admin lain. Serahkan dulu peran admin utama.', 'err');
     const role = auth.ROLE_LABEL[c.body.get('role')] ? c.body.get('role') : u.role;
     const active = c.body.get('active') === '1' ? 1 : 0;
     const pw = (c.body.get('password') || '').trim();
@@ -702,6 +838,18 @@ ${users.map((u) => `<tr${u.active ? '' : ' class="void"'}><td>${esc(u.name)}</td
       db.audit(c.user.id, 'user.update', 'user', u.id, { role, active, password_reset: !!pw }, c.ip);
     });
     c.redirect('/users', `Pengguna ${u.username} diperbarui.${pw ? ' Password direset.' : ''}`);
+  });
+
+  app.post('/users/:id/owner', (c) => {
+    needOwner(c);
+    const u = db.q('SELECT * FROM users WHERE id = ?').get(Number(c.params.id));
+    if (!u || u.role !== 'admin' || !u.active) return c.redirect('/users', 'Admin utama harus akun admin yang aktif.', 'err');
+    db.tx(() => {
+      db.q('UPDATE users SET is_owner = 0 WHERE id = ?').run(c.user.id);
+      db.q('UPDATE users SET is_owner = 1 WHERE id = ?').run(u.id);
+      db.audit(c.user.id, 'user.owner', 'user', u.id, { dari: c.user.username, ke: u.username }, c.ip);
+    });
+    c.redirect('/users', `${u.name} sekarang admin utama.`);
   });
 
   app.get('/account', (c) => page(c, 'Akun Saya', 'account', `<div class="card" id="tampilan"><div class="card-h"><h2>Tampilan</h2></div>

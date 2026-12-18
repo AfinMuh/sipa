@@ -28,7 +28,7 @@ function kpi(label, value, sub = '', cls = '') {
   return `<div class="stat ${cls}"><span class="stat-l">${esc(label)}</span><b>${value}</b>${sub ? `<small>${sub}</small>` : ''}</div>`;
 }
 
-function register(app, { page }) {
+function register(app, { page, needReports }) {
   const formOr404 = (id) => {
     const f = F.getForm(id, { includeArchived: false });
     if (!f) throw new HttpError(404, 'Form tidak ditemukan.');
@@ -38,6 +38,7 @@ function register(app, { page }) {
   app.get('/forms/:id/ringkasan', (c) => c.redirect(`/forms/${c.params.id}/laporan`));
 
   app.get('/forms/:id/laporan', (c) => {
+    needReports(c);
     const f = formOr404(c.params.id);
     const per = R.period(c.query);
     const rep = R.formReport(f, per);
@@ -90,6 +91,7 @@ ${qBlocks ? `<h2 class="sec-title">Sebaran jawaban</h2><div class="grid g2">${qB
   });
 
   app.get('/forms/:id/laporan/export', (c) => {
+    needReports(c);
     const f = formOr404(c.params.id);
     const per = R.period(c.query);
     const rep = R.formReport(f, per);

@@ -1,7 +1,7 @@
 'use strict';
 const crypto = require('node:crypto');
 
-const VERSION = '0.6.0'; // samakan dengan package.json (build.mjs memeriksa)
+const VERSION = '0.7.0'; // samakan dengan package.json (build.mjs memeriksa)
 
 function esc(s) {
   return String(s ?? '')

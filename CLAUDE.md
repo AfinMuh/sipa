@@ -31,13 +31,14 @@ Port bawaan 7420/7421 (`src/config.js`: env > `data\config.json` > bawaan; insta
 - Database pakai `node:sqlite` bawaan. **Jangan** tambah modul native (better-sqlite3, sharp, dll.) atau framework (Express, React). Dependensi runtime baru hanya JS murni.
 - Query selalu lewat `db.q(sql)`: ia meng-cache statement dan mengubah `undefined`→`null`, boolean→`0/1` (node:sqlite menolak keduanya).
 - Semua penulisan yang mengambil nomor atau mengubah status di dalam `db.tx(() => …)` (`BEGIN IMMEDIATE`). Ini yang menjamin nomor tidak dobel.
-- **Tidak ada jalur hapus data pencatatan.** Data salah = status `batal` dengan alasan; nomor tetap terpakai.
+- Data salah = status `batal` dengan alasan; nomor tetap terpakai. **Hapus** hanya oleh admin utama (`users.is_owner`, tepat satu): baris dipindah utuh ke `records_trash` + alasan (`F.deleteRecord`), bisa dipulihkan (`/sampah`); penghitung nomor tidak dimundurkan.
 - Status hanya maju: `baru → menunggu | tercatat | ditolak`, `menunggu → tercatat | ditolak`, `tercatat → batal`. Form ber-persetujuan: nomor resmi keluar saat **disetujui** (`approval.approve`), bukan saat disimpan.
 - Setiap aksi yang mengubah data menulis `db.audit(userId, action, entity, id, detail, ip)`.
 - Teks ke pengguna dalam Bahasa Indonesia sederhana; pesan error bilang langkah berikutnya.
 - CSP melarang script inline: JS klien hanya di `ui.JS` (`/assets/app.js`). Data ke JS klien lewat `<script type="application/json">`.
 - Semua output HTML lewat `esc()`.
 - Halaman port petugas otomatis lewat middleware login; batasi peran dengan `need(c, 'operator' | 'admin')`.
+- Operator hanya **mengisi** form yang dibagikan ke dia (`forms.distrib_json`, NULL = semua operator): cek `needUse(c, form)` / `needSee`, daftar data lewat `F.allowedFormIds(user)`. Laporan, rekap & detail form: `needReports(c)` (admin + viewer).
 - Port publik hanya boleh melayani daftar form & halaman isi form. Jangan pernah menambah rute admin di `routes-public.js`.
 - Waktu disimpan string lokal `YYYY-MM-DD HH:MM:SS` (`util.now()`), jangan ISO/UTC.
 - Fitur baru = tambah skenario di `tests/e2e.py` sebelum dianggap selesai.
@@ -82,6 +83,7 @@ Port bawaan 7420/7421 (`src/config.js`: env > `data\config.json` > bawaan; insta
 - 18 Des 2026 (v0.4.0): laporan & grafik per form, tampilan baru (ikon menu, top bar, kartu KPI), form ber-persetujuan + delegasi; 128/128.
 - 18 Des 2026 (v0.5.0): add-on **Penawaran** (edisi open); 165/165. Surat menyimpan salinan teks format (`snapshot_json`), gambar kop/ttd diambil langsung dari format/penanda tangan. Urutan ttd: level terendah kanan atas → kiri atas → kanan bawah → kiri bawah; ganjil = tertinggi di tengah bawah (`quotes.signerRows`).
 - 18 Des 2026 (v0.6.0): menu akun di pojok kanan atas (Keluar lewat dialog konfirmasi) + **Tampilan aplikasi**: standar / gelap / kaca / neon / bento. Bawaan kantor `settings.app_theme` (juga halaman masuk & form publik), per akun `users.theme` (kosong = ikuti kantor). Warna komponen wajib lewat token CSS (`--card`, `--field`, `--sunk`, ...); gaya = `body.theme-x` di `@media screen` (cetak selalu standar). 188/188.
+- 18 Des 2026 (v0.7.0): distribusi form ke operator, halaman kartu **Catat Data** (`/catat`), panel **panduan per form** (`forms.guide_text`, format `# - 1. ! **`), admin utama + Data Terhapus, form contoh (`templates.SAMPLE`, dibuat sekali saat setup, `is_sample`); 223/223.
 - Rute add-on wajib diawali `addons.require('<key>')` (404 bila mati).
 - Database lama otomatis dimigrasi (`db.migrate()` membangun ulang tabel `records` untuk status `menunggu`).
 - Tampilan aplikasi tidak menyebut GitHub (akan ada landing page sendiri); URL hanya di `update.js`.

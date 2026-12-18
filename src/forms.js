@@ -80,11 +80,31 @@ function getForm(idOrSlug, { includeArchived = false } = {}) {
   if (!form) return null;
   const fields = q('SELECT * FROM form_fields WHERE form_id = ? ORDER BY position').all(form.id)
     .map((f) => ({ ...f, options: parseOptions(f) }));
-  return { ...form, approvers: parseIds(form.approvers_json), fields: includeArchived ? fields : fields.filter((f) => !f.archived) };
+  return { ...form, approvers: parseIds(form.approvers_json), distrib: form.distrib_json ? parseIds(form.distrib_json) : null, fields: includeArchived ? fields : fields.filter((f) => !f.archived) };
 }
 
 function parseIds(json) {
   try { const a = JSON.parse(json || '[]'); return Array.isArray(a) ? a.map(Number).filter(Number.isInteger) : []; } catch { return []; }
+}
+
+// ---------------------------------------------------------------------
+// Distribusi: admin memakai semua form; operator hanya form yang dibagikan ke dia
+// (distrib_json NULL = semua operator). Viewer tidak mengisi form.
+// ---------------------------------------------------------------------
+function canUse(user, form) {
+  if (!user || !form) return false;
+  if (user.role === 'admin') return true;
+  if (user.role !== 'operator') return false;
+  const d = form.distrib !== undefined ? form.distrib : (form.distrib_json ? parseIds(form.distrib_json) : null);
+  return d == null || d.includes(user.id);
+}
+// null = tanpa batasan (admin/viewer); array = id form yang boleh dilihat operator
+function allowedFormIds(user) {
+  if (!user || user.role !== 'operator') return null;
+  return q('SELECT id, distrib_json FROM forms').all().filter((f) => canUse(user, f)).map((f) => f.id);
+}
+function formsForUser(user) {
+  return listForms().filter((f) => f.is_active && canUse(user, f));
 }
 
 function listForms() {
@@ -116,6 +136,10 @@ function normalizeDef(input) {
     one_per_device: input.one_per_device ? 1 : 0,
     approval: input.approval ? 1 : 0,
     approvers: [...new Set((Array.isArray(input.approvers) ? input.approvers : []).map(Number).filter((n) => Number.isInteger(n) && n > 0))],
+    distrib: input.distrib_all === false
+      ? [...new Set((Array.isArray(input.distrib) ? input.distrib : []).map(Number).filter((n) => Number.isInteger(n) && n > 0))]
+      : null,
+    guide_text: String(input.guide_text || '').replace(/\r\n/g, '\n').trim().slice(0, 6000) || null,
     fields: Array.isArray(input.fields) ? input.fields : [],
   };
   if (!d.title) errors.push('Judul form wajib diisi.');
@@ -126,6 +150,7 @@ function normalizeDef(input) {
   if (d.max_responses != null && d.max_responses < 1) errors.push('Kuota minimal 1.');
   if (d.approval && !d.approvers.length) errors.push('Pilih minimal satu penyetuju untuk form yang butuh persetujuan.');
   if (!d.approval) d.approvers = [];
+  if (d.distrib && !d.distrib.length) errors.push('Pilih minimal satu operator, atau bagikan ke semua operator.');
   if (d.open_at && d.close_at && d.open_at >= d.close_at) errors.push('Waktu tutup harus setelah waktu buka.');
 
   const inputs = d.fields.filter((f) => f && f.type !== 'section');
@@ -187,26 +212,30 @@ function saveForm(input, userId, formId = null, ip = null) {
     d.approvers = d.approvers.filter((uid) => q('SELECT 1 FROM users WHERE id = ? AND active = 1').get(uid));
     if (d.approval && !d.approvers.length) throw new FormError('Penyetuju yang dipilih tidak aktif. Pilih akun lain.');
     const approversJson = d.approvers.length ? JSON.stringify(d.approvers) : null;
+    if (d.distrib) d.distrib = d.distrib.filter((uid) => q("SELECT 1 FROM users WHERE id = ? AND active = 1 AND role = 'operator'").get(uid));
+    if (d.distrib && !d.distrib.length) throw new FormError('Operator yang dipilih tidak aktif. Pilih akun lain.');
+    const distribJson = d.distrib ? JSON.stringify(d.distrib) : null;
     let id = formId;
     if (!id) {
       let slug = slugify(d.title);
       for (let i = 2; q('SELECT 1 FROM forms WHERE slug = ?').get(slug); i++) slug = `${slugify(d.title)}-${i}`;
       id = q(`INSERT INTO forms (slug, title, description, is_public, number_code, number_format, number_reset,
               number_pad, reg_prefix, success_message, consent_text, open_at, close_at, max_responses,
-              one_per_device, approval, approvers_json, created_by, created_at, updated_at)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+              one_per_device, approval, approvers_json, distrib_json, guide_text, is_sample, created_by, created_at, updated_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
         .run(slug, d.title, d.description, d.is_public, d.number_code, d.number_format, d.number_reset,
           d.number_pad, d.reg_prefix, d.success_message, d.consent_text, d.open_at, d.close_at,
-          d.max_responses, d.one_per_device, d.approval, approversJson, userId, ts, ts).id;
-      audit(userId, 'form.create', 'form', id, { title: d.title, persetujuan: d.approval ? d.approvers : null }, ip);
+          d.max_responses, d.one_per_device, d.approval, approversJson, distribJson, d.guide_text, input.is_sample ? 1 : 0, userId, ts, ts).id;
+      audit(userId, 'form.create', 'form', id, { title: d.title, persetujuan: d.approval ? d.approvers : null, distribusi: d.distrib || 'semua operator' }, ip);
     } else {
       q(`UPDATE forms SET title = ?, description = ?, is_public = ?, number_code = ?, number_format = ?,
           number_reset = ?, number_pad = ?, reg_prefix = ?, success_message = ?, consent_text = ?, open_at = ?,
-          close_at = ?, max_responses = ?, one_per_device = ?, approval = ?, approvers_json = ?, updated_at = ? WHERE id = ?`)
+          close_at = ?, max_responses = ?, one_per_device = ?, approval = ?, approvers_json = ?, distrib_json = ?,
+          guide_text = ?, updated_at = ? WHERE id = ?`)
         .run(d.title, d.description, d.is_public, d.number_code, d.number_format, d.number_reset, d.number_pad,
           d.reg_prefix, d.success_message, d.consent_text, d.open_at, d.close_at, d.max_responses,
-          d.one_per_device, d.approval, approversJson, ts, id);
-      audit(userId, 'form.update', 'form', id, { title: d.title, persetujuan: d.approval ? d.approvers : null }, ip);
+          d.one_per_device, d.approval, approversJson, distribJson, d.guide_text, ts, id);
+      audit(userId, 'form.update', 'form', id, { title: d.title, persetujuan: d.approval ? d.approvers : null, distribusi: d.distrib || 'semua operator' }, ip);
     }
 
     // Field: kunci lama dipertahankan; yang dihapus diarsipkan bila sudah ada data
@@ -479,6 +508,41 @@ function voidRecord(id, userId, reason, ip) {
   });
 }
 
+// Hapus (khusus admin utama, dicek di rute): data dipindah ke records_trash utuh + alasan, bisa dipulihkan.
+// Nomor resmi tidak dipakai ulang karena penghitung tidak dimundurkan.
+function deleteRecord(id, userId, reason, ip) {
+  if (!String(reason || '').trim()) throw new FormError('Alasan penghapusan wajib diisi.');
+  return tx(() => {
+    const r = q('SELECT * FROM records WHERE id = ?').get(Number(id));
+    if (!r) throw new FormError('Data tidak ditemukan.', null, 'NOT_FOUND');
+    const ts = now();
+    q(`INSERT INTO records_trash (record_id, form_id, record_json, reason, deleted_by, deleted_at) VALUES (?, ?, ?, ?, ?, ?)`)
+      .run(r.id, r.form_id, JSON.stringify(r), String(reason).trim().slice(0, 300), userId, ts);
+    q('DELETE FROM records WHERE id = ?').run(r.id);
+    audit(userId, 'record.delete', 'record', r.id, { record_number: r.record_number, reg_code: r.reg_code, status: r.status, reason: String(reason).trim() }, ip);
+    return r;
+  });
+}
+function restoreRecord(trashId, userId, ip) {
+  return tx(() => {
+    const t = q('SELECT * FROM records_trash WHERE id = ?').get(Number(trashId));
+    if (!t) throw new FormError('Data terhapus tidak ditemukan.', null, 'NOT_FOUND');
+    if (!q('SELECT 1 FROM forms WHERE id = ?').get(t.form_id)) throw new FormError('Form data ini sudah tidak ada.');
+    const r = JSON.parse(t.record_json);
+    if (q('SELECT 1 FROM records WHERE id = ?').get(r.id)) delete r.id; // id sudah dipakai: beri id baru
+    const cols = q('PRAGMA table_info(records)').all().map((c) => c.name).filter((c) => c in r);
+    const id = q(`INSERT INTO records (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`).run(...cols.map((c) => r[c])).id;
+    q('DELETE FROM records_trash WHERE id = ?').run(t.id);
+    audit(userId, 'record.restore', 'record', id, { record_number: r.record_number, dari_id: t.record_id }, ip);
+    return id;
+  });
+}
+function listTrash() {
+  return q(`SELECT t.*, f.title AS form_title, u.name AS deleted_by_name FROM records_trash t
+      LEFT JOIN forms f ON f.id = t.form_id LEFT JOIN users u ON u.id = t.deleted_by ORDER BY t.id DESC LIMIT 500`).all()
+    .map((t) => ({ ...t, record: JSON.parse(t.record_json) }));
+}
+
 function editRecord(id, raw, userId, ip) {
   return tx(() => {
     const r = getRecord(id);
@@ -501,9 +565,10 @@ function editRecord(id, raw, userId, ip) {
   });
 }
 
-function listRecords({ formId = null, status = null, search = '', from = null, to = null, source = null, page = 1, perPage = 50 } = {}) {
+function listRecords({ formId = null, formIds = null, status = null, search = '', from = null, to = null, source = null, page = 1, perPage = 50 } = {}) {
   const w = ['1 = 1'];
   const a = [];
+  if (Array.isArray(formIds)) w.push(formIds.length ? `r.form_id IN (${formIds.map(Number).filter(Number.isInteger).join(',')})` : '0');
   if (formId) { w.push('r.form_id = ?'); a.push(Number(formId)); }
   if (status) { w.push('r.status = ?'); a.push(status); }
   if (source) { w.push('r.source = ?'); a.push(source); }
@@ -584,4 +649,5 @@ module.exports = {
   formatNumber, nextNumberPreview, getForm, listForms, saveForm, setFormActive, availability,
   answersFromBody, validateAnswers, submitPublic, createInternal, getRecord, processRecord, rejectRecord,
   voidRecord, editRecord, listRecords, listColumns, displayValue, rekap, exportRows, normalizeDef,
+  canUse, allowedFormIds, formsForUser, deleteRecord, restoreRecord, listTrash,
 };
