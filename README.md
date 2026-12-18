@@ -20,23 +20,25 @@ Butuh Windows 10/11 64-bit. Komputer lain cukup memakai browser.
 4. Jendela **SIPA** terbuka sendiri → isi **Setup** (nama kantor + akun admin). Selanjutnya buka SIPA dari ikon **SIPA** di Desktop.
    Saat jendela SIPA ditutup muncul pertanyaan: **Ya** = tutup jendela saja (server tetap jalan, PC lain tetap bisa mengakses),
    **Tidak** = matikan server juga. Server juga bisa dimatikan dari **Pengaturan → Matikan server**.
-5. PC B/C/D: buka browser, ketik alamat di menu **Cara Akses** (mis. `http://192.168.1.10:3000`).
+5. PC B/C/D: buka browser, ketik alamat di menu **Cara Akses** (mis. `http://192.168.1.10:7420`).
 
 Yang dilakukan instalasi otomatis:
 - Salin ke `%LOCALAPPDATA%\SIPA\app\SIPA.exe`
 - Jendela aplikasi SIPA (`SIPA-UI.exe`, memakai Microsoft Edge WebView2 bawaan Windows)
 - Shortcut Desktop + Start Menu + server menyala otomatis (tanpa jendela) saat login Windows
-- Firewall: buka port 3000 (petugas) & 3001 (form publik)
+- Firewall: buka port 7420 (petugas) & 7421 (form publik). Bila port itu dipakai aplikasi lain, installer memilih pasangan lain yang kosong (7430/7431, …) dan mencatatnya di `data\config.json`
 - Matikan sleep saat dicolok listrik
 
 Data: `%LOCALAPPDATA%\SIPA\data\sipa.db` · Backup harian: `Documents\SIPA_Backup` · Log: `%LOCALAPPDATA%\SIPA\data\sipa.log`
 
 ### Update
 
-- **Dari aplikasi (disarankan):** di komputer server buka **Pengaturan → Update aplikasi → Cek update**.
-  Bila ada versi baru: **Unduh update** → **Pasang update**. SIPA mengunduh `SIPA.exe` dari rilis GitHub,
-  mencocokkan ukuran & SHA-256, membuat backup, lalu menjalankan installer (pilih **Yes** pada izin Windows).
-  Butuh internet di komputer server saat itu saja; pemakaian sehari-hari tetap tanpa internet.
+- **Otomatis (bawaan):** SIPA di komputer server memeriksa versi baru sendiri (3 menit setelah menyala, lalu tiap 6 jam),
+  mengunduhnya di latar, mencocokkan ukuran & SHA-256, lalu memasangnya diam-diam saat SIPA tidak dipakai petugas
+  selama 10 menit: backup dibuat, server berhenti ± 1 menit, lalu SIPA menyala lagi sendiri (jendela dibuka lagi bila tadi terbuka).
+  Tanpa pertanyaan izin Windows. Bisa dimatikan di **Pengaturan → Update aplikasi**.
+- **Dari aplikasi kapan saja:** **Pengaturan → Update aplikasi → Cek update** → **Unduh update** → **Pasang update**.
+  Butuh internet di komputer server saat cek/unduh saja; pemakaian sehari-hari tetap tanpa internet.
 - **Manual / tanpa internet:** unduh `SIPA.exe` terbaru di komputer lain, salin ke komputer server, dobel-klik.
   SIPA lama dihentikan otomatis, diganti, dinyalakan lagi.
 
@@ -47,8 +49,8 @@ Hapus: `SIPA.exe --uninstall` → SIPA dihentikan, shortcut & firewall dihapus, 
 
 | Port | Untuk | Isi |
 |---|---|---|
-| 3000 | Petugas (PC & HP petugas) | Login, semua menu |
-| 3001 | Pengunjung (HP via QR) | Hanya form publik — halaman admin & data tidak bisa dibuka |
+| 7420 | Petugas (PC & HP petugas) | Login, semua menu |
+| 7421 | Pengunjung (HP via QR) | Hanya form publik — halaman admin & data tidak bisa dibuka |
 
 ## Fitur
 
@@ -107,8 +109,8 @@ SIPA_HOME=/tmp/sipa SIPA_BACKUP_DIR=/tmp/sipa/backup ./dist/sipa-linux
 | `src/install.js` | Instalasi Windows (salin, shortcut, firewall via UAC), update, uninstall |
 | `src/db.js` | SQLite bawaan Node (`node:sqlite`), skema, transaksi `BEGIN IMMEDIATE` |
 | `src/forms.js` | Form, validasi, penomoran, pencatatan, kotak masuk, rekap, export |
-| `src/routes-admin.js` | Semua halaman petugas (port 3000) |
-| `src/routes-public.js` | Form publik (port 3001) |
+| `src/routes-admin.js` | Semua halaman petugas (port 7420) |
+| `src/routes-public.js` | Form publik (port 7421) |
 | `src/ui.js` | CSS, JS klien (form builder), layout, render field |
 | `src/print.js` | Poster QR A4 & bukti pencatatan |
 | `src/xlsx.js` | Penulis .xlsx tanpa dependensi |

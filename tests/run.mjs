@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import net from 'node:net';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -23,6 +23,8 @@ const env = {
   SIPA_BACKUP_DIR: path.join(home, 'backup'), SIPA_PORT: port, SIPA_PUBLIC_PORT: publicPort,
   // Update: rilis GitHub tiruan di e2e.py; installer tidak benar-benar dijalankan
   SIPA_UPDATE_PORT: String(Number(port) + 9), SIPA_UPDATE_API: `http://127.0.0.1:${Number(port) + 9}/latest`, SIPA_UPDATE_DRYRUN: '1',
+  // jadwal update otomatis dipercepat untuk uji (aslinya 3 menit / 6 jam / 1 menit / 10 menit senggang)
+  SIPA_UPDATE_FIRST_MS: '1000', SIPA_UPDATE_EVERY_MS: '3000', SIPA_UPDATE_TRY_MS: '1000', SIPA_UPDATE_IDLE_MS: '4000',
 };
 
 function serverCommand() {
@@ -68,6 +70,42 @@ async function checkPortConflict(cmd, args) {
   return pass;
 }
 
+// Uji awal: pemilihan port installer (src/config.js), dengan port "terpakai" disimulasikan
+function checkPortChoice() {
+  const h = fs.mkdtempSync(path.join(os.tmpdir(), 'sipa-ports-'));
+  const script = `
+    const fs = require('node:fs'), path = require('node:path');
+    const busy = new Set(JSON.parse(process.env.BUSY));
+    const cfg = () => { delete require.cache[require.resolve('./src/config')]; return require('./src/config'); };
+    (async () => {
+      const out = {};
+      out.fresh = await cfg().choosePorts(async (p) => !busy.has(p));
+      out.saved = cfg().resolvePorts();
+      out.keep = await cfg().choosePorts(async () => false);
+      fs.rmSync(cfg().configFile); fs.writeFileSync(path.join(cfg().dataDir, 'sipa.db'), '');
+      out.legacy = await cfg().choosePorts(async (p) => !busy.has(p));
+      fs.rmSync(cfg().configFile);
+      cfg().ensureLegacyConfig(); out.silent = cfg().resolvePorts();
+      console.log(JSON.stringify(out));
+    })().catch((e) => { console.log('ERR ' + e.message); });`;
+  const e = { ...process.env, SIPA_HOME: h, BUSY: JSON.stringify([7420, 7421]) };
+  delete e.SIPA_PORT; delete e.SIPA_PUBLIC_PORT; delete e.SIPA_DATA;
+  const r = spawnSync(process.execPath, ['-e', script], { cwd: root, env: e, encoding: 'utf8' });
+  fs.rmSync(h, { recursive: true, force: true });
+  let o = null;
+  try { o = JSON.parse(r.stdout.trim().split('\n').pop()); } catch { /* gagal */ }
+  const checks = [
+    ['bawaan 7420 terpakai -> pilih 7430/7431', o && o.fresh.staff === 7430 && o.fresh.public === 7431],
+    ['pilihan disimpan di config.json', o && o.saved.staff === 7430],
+    ['config.json yang ada tidak diganti', o && o.keep.staff === 7430],
+    ['instalasi lama (ada data) tetap 3000/3001', o && o.legacy.staff === 3000 && o.legacy.public === 3001],
+    ['update senyap tanpa config -> 3000/3001', o && o.silent.staff === 3000],
+  ];
+  for (const [n, ok] of checks) console.log(`  ${ok ? '✓' : '✗'} ${n}`);
+  if (!o) console.log(r.stdout, r.stderr);
+  return checks.every(([, ok]) => ok);
+}
+
 async function main() {
   if (await get('/_sipa/ping')) {
     console.error(`Port ${port} sudah dipakai. Matikan server itu atau pakai SIPA_PORT lain.`);
@@ -77,6 +115,8 @@ async function main() {
   console.log(`Server uji: ${cmd} ${args.join(' ')}\nData uji  : ${home}\nPort      : ${port} / ${publicPort}`);
   console.log('\n[0] Port bentrok');
   const conflictOk = await checkPortConflict(cmd, args);
+  console.log('\n[0b] Pilih port saat instalasi');
+  const portsOk = checkPortChoice();
   const logFile = path.join(home, 'server-output.log');
   const out = fs.openSync(logFile, 'a');
   const srv = spawn(cmd, args, { env, cwd: root, stdio: ['ignore', out, out], windowsHide: true });
@@ -97,7 +137,7 @@ async function main() {
       env: { ...env, PYTHONIOENCODING: 'utf-8' }, cwd: root, stdio: 'inherit',
     });
     code = await new Promise((resolve) => py.on('exit', (c) => resolve(c ?? 1)));
-    if (!conflictOk) code = code || 1;
+    if (!conflictOk || !portsOk) code = code || 1;
   }
 
   // Matikan server dengan cara resmi (kunci instance.key), cadangan: kill

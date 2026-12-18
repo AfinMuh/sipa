@@ -1,5 +1,5 @@
 'use strict';
-// Server publik (port 3001): hanya formulir untuk pengunjung
+// Server publik (port 7421, lihat config.js): hanya formulir untuk pengunjung
 const { createApp } = require('./http');
 const db = require('./db');
 const F = require('./forms');

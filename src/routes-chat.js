@@ -1,5 +1,5 @@
 'use strict';
-// Halaman chat antar petugas (port 3000, semua peran yang login). Tidak pernah dipasang di port publik.
+// Halaman chat antar petugas (port petugas, semua peran yang login). Tidak pernah dipasang di port publik.
 // Tanpa JS: kirim = form biasa + reload. Dengan JS (ui.JS): kirim lewat fetch, pesan baru diambil tiap 3 detik.
 const { HttpError } = require('./http');
 const C = require('./chat');

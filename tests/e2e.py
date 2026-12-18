@@ -415,7 +415,7 @@ with sync_playwright() as pw:
     check('pembuatan grup & keluar grup tercatat di log', 'chat.group.create' in page.content() and 'chat.group.leave' in page.content())
     shot(page, '23-chat')
 
-    print('\n[14c] Update aplikasi dari GitHub (rilis tiruan)')
+    print('\n[14c] Update aplikasi (rilis tiruan): manual & otomatis')
     import hashlib, http.server
     UPORT = int(os.environ.get('SIPA_UPDATE_PORT', '3109'))
     fake_exe = b'MZ' + os.urandom(300000)
@@ -441,11 +441,15 @@ with sync_playwright() as pw:
             if cond(page.content()): return True
             time.sleep(0.25)
         return False
+    page.goto(S + '/update')
+    check('update otomatis aktif secara bawaan', 'Aktif</span>' in page.content())
+    page.click('form[action="/update/auto"] button')
+    check('update otomatis bisa dimatikan', 'Update otomatis dimatikan' in page.content() and 'Nonaktif</span>' in page.content())
     page.goto(S + '/settings')
     check('kartu "Update aplikasi" di Pengaturan', 'Update aplikasi' in page.content() and 'href="/update"' in page.content())
     page.goto(S + '/update')
     page.click('form[action="/update/check"] button')
-    check('tanpa internet: pesan jelas, SIPA tetap jalan', 'Tidak bisa terhubung ke GitHub' in page.content())
+    check('tanpa internet: pesan jelas, SIPA tetap jalan', 'Tidak bisa terhubung ke server update' in page.content())
     relsrv = http.server.ThreadingHTTPServer(('127.0.0.1', UPORT), Rel)
     threading.Thread(target=relsrv.serve_forever, daemon=True).start()
     page.click('form[action="/update/check"] button')
@@ -459,14 +463,25 @@ with sync_playwright() as pw:
     page.click('form[action="/update/check"] button')
     page.click('form[action="/update/download"] button')
     check('unduhan diperiksa & siap dipasang', update_until(lambda h: 'Pasang update 9.9.9' in h))
+    time.sleep(6)
+    page.goto(S + '/update')
+    check('update otomatis nonaktif -> tidak dipasang sendiri', 'Pasang update 9.9.9' in page.content() and 'Mode uji' not in page.content())
     page.once('dialog', lambda d: d.accept())
     page.click('form[action="/update/install"] button')
     check('pasang update (mode uji, installer tidak dijalankan)', 'Update sedang dipasang' in page.content() and 'Mode uji' in page.content())
+    # Update otomatis: cek sendiri -> unduh sendiri -> pasang sendiri saat petugas tidak aktif (uji: 4 detik)
+    rel['tag'] = 'v9.9.10'
+    page.goto(S + '/update')
+    page.click('form[action="/update/auto"] button')
+    check('update otomatis dinyalakan lagi', 'Update otomatis dinyalakan' in page.content())
+    check('otomatis: cek, unduh, lalu pasang saat senggang', update_until(lambda h: 'update 9.9.10 &quot;dipasang&quot; (otomatis)' in h or 'update 9.9.10 "dipasang" (otomatis)' in h, tries=120),
+          re.sub(r'\s+', ' ', re.sub(r'<[^>]+>', ' ', page.content()))[-400:])
     relsrv.shutdown()
     page.goto(S + '/backup')
     check('backup otomatis sebelum update', 'sebelum-update' in page.content())
     page.goto(S + '/audit')
-    check('cek/unduh/pasang update tercatat di log', all(a in page.content() for a in ('update.check', 'update.download', 'update.install')))
+    check('cek/unduh/pasang update tercatat di log', all(a in page.content() for a in ('update.check', 'update.download', 'update.install', 'update.auto.off', 'update.auto.on')))
+    check('pemasangan otomatis tercatat di log', 'otomatis' in page.content())
     r = op.goto(S + '/update')
     check('operator tidak bisa membuka Update (403)', r.status == 403)
 

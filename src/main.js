@@ -15,11 +15,8 @@ let isSea = false;
 try { isSea = require('node:sea').isSea(); } catch { isSea = false; }
 const flags = new Set(process.argv.filter((a) => a.startsWith('--')));
 
-const appHome = process.env.SIPA_HOME || (isWin
-  ? path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'SIPA')
-  : path.join(os.homedir(), '.sipa'));
-const dataDir = process.env.SIPA_DATA || path.join(appHome, 'data');
-const installDir = path.join(appHome, 'app');
+const config = require('./config');
+const { dataDir, installDir } = config;
 const installedExe = path.join(installDir, 'SIPA.exe');
 const uiExe = path.join(installDir, 'SIPA-UI.exe');
 // --serve: server tanpa jendela, dijalankan oleh SIPA-UI.exe (jendela aplikasi). Tidak ada konsol untuk dibaca,
@@ -35,7 +32,7 @@ function log(msg) {
 
 // Jendela konsol jangan langsung hilang — pengguna harus bisa membaca pesannya
 function waitClose(code) {
-  if (hidden) return process.exit(code);
+  if (hidden || flags.has('--update')) return process.exit(code);
   if (process.stdin.isTTY) {
     console.error('  Tekan Enter untuk menutup jendela ini.');
     process.stdin.resume();
@@ -105,20 +102,32 @@ function portOwner(port) {
 
 async function main() {
   if (isWin) process.title = 'SIPA Server';
+  const installer = require('./install');
+  const runningFromInstall = path.resolve(process.execPath).toLowerCase() === installedExe.toLowerCase();
+  const installerMode = isWin && isSea && !runningFromInstall && !flags.has('--portable') && !hidden && !flags.has('--uninstall');
+  // Port ditentukan sebelum net.js dimuat: installer memilih port kosong (bawaan 7420/7421) dan menyimpannya di config.json
+  if (installerMode) {
+    try {
+      if (flags.has('--update')) config.ensureLegacyConfig();
+      else await config.choosePorts(async (p) => !(await portBusy(p)) || installer.ping(p));
+    } catch (e) { return fatal(e.message); }
+  }
   const net = require('./net');
   const ports = [net.PORT_STAFF, net.PORT_PUBLIC];
-  const installer = require('./install');
 
   // 1) Mode installer: exe dijalankan dari luar folder instalasi (mis. Downloads)
   if (isWin && isSea && flags.has('--uninstall')) {
     await installer.uninstall({ installedExe, dataDir, ports });
     return waitClose(0);
   }
-  const runningFromInstall = path.resolve(process.execPath).toLowerCase() === installedExe.toLowerCase();
-  if (isWin && isSea && !runningFromInstall && !flags.has('--portable') && !hidden) {
+  if (installerMode) {
     try {
-      await installer.install({ installDir, installedExe, dataDir, ports });
-      setTimeout(() => process.exit(0), 4000);
+      // --update: dipanggil server lama (update otomatis/admin) -> senyap, tanpa UAC, hasil ke sipa.log
+      const silent = flags.has('--update');
+      if (silent) log(`Update: memasang ${VERSION} dari ${process.execPath}`);
+      await installer.install({ installDir, installedExe, dataDir, ports, silent });
+      if (silent) log(`Update: ${VERSION} terpasang, SIPA dinyalakan lagi.`);
+      setTimeout(() => process.exit(0), silent ? 1500 : 4000);
     } catch (e) {
       fatal(`Instalasi gagal: ${e.message}`);
     }
@@ -149,6 +158,8 @@ async function main() {
 
   const shutdownKey = token(24);
   fs.writeFileSync(path.join(dataDir, 'instance.key'), shutdownKey);
+  // Port yang sedang dipakai: installer/update menghentikan SIPA lewat port ini walau config.json sudah berubah
+  fs.writeFileSync(path.join(dataDir, 'instance.port'), String(net.PORT_STAFF));
 
   const servers = [];
   const shutdown = (why) => {
@@ -200,6 +211,26 @@ async function main() {
   }
 
   backup.startScheduler(log);
+
+  // Versi berubah sejak terakhir jalan = hasil update -> catat di log aktivitas
+  const prevVersion = db.getSetting('app_version', '');
+  if (prevVersion !== VERSION) {
+    if (prevVersion) {
+      db.audit(null, 'app.updated', 'app', null, { from: prevVersion, to: VERSION }, null);
+      log(`SIPA diperbarui: ${prevVersion} -> ${VERSION}`);
+    }
+    db.setSettings({ app_version: VERSION });
+  }
+  // Update otomatis dari GitHub (hanya SIPA.exe yang terpasang; atau mode uji)
+  const updater = require('./update');
+  updater.startAuto({
+    log,
+    enabled: (isWin && isSea && runningFromInstall) || updater.DRY_RUN,
+    beforeInstall: (v) => {
+      try { backup.backupNow('sebelum-update'); } catch (e) { log(`Backup sebelum update gagal: ${e.message}`); }
+      db.audit(null, 'update.install', 'app', null, { version: v, by: 'otomatis' }, null);
+    },
+  });
   process.on('SIGINT', () => shutdown('Ctrl+C'));
   process.on('SIGTERM', () => shutdown('SIGTERM'));
   process.on('uncaughtException', (e) => log(`ERROR tak terduga: ${e.stack || e.message}`));

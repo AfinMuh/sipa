@@ -2,8 +2,9 @@
 const os = require('node:os');
 const { getSetting } = require('./db');
 
-const PORT_STAFF = Number(process.env.SIPA_PORT || 3000);
-const PORT_PUBLIC = Number(process.env.SIPA_PUBLIC_PORT || 3001);
+// Port dari SIPA_PORT/SIPA_PUBLIC_PORT > data\config.json > bawaan 7420/7421 (lihat config.js)
+const { resolvePorts } = require('./config');
+const { staff: PORT_STAFF, public: PORT_PUBLIC } = resolvePorts();
 
 function rank(ip) {
   if (ip.startsWith('192.168.')) return 0;

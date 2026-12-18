@@ -1,5 +1,5 @@
 'use strict';
-// Server petugas (port 3000): login, form builder, pencatatan, kotak masuk, rekap, pengguna, pengaturan, backup
+// Server petugas (port 7420, lihat config.js): login, form builder, pencatatan, kotak masuk, rekap, pengguna, pengaturan, backup
 const fs = require('node:fs');
 const { createApp, HttpError } = require('./http');
 const db = require('./db');
@@ -57,6 +57,8 @@ function build({ log, shutdownKey, onShutdown }) {
     c.user = auth.userFromSession(c.cookies[COOKIE]);
     if (c.path === '/login') return false;
     if (!c.user) { c.redirect('/login'); return true; }
+    // Aktivitas petugas (update otomatis menunggu SIPA senggang). Polling latar tidak dihitung.
+    if (!/\/poll$|^\/chat\/unread$|^\/update$/.test(c.path)) require('./update').touch();
     return false;
   });
 
@@ -712,7 +714,7 @@ ${host && !addrs.some((a) => a.address === host) ? `<option value="${esc(host)}"
 <div class="field"><label>Folder utama</label><input type="text" name="backup_dir" value="${esc(s.backup_dir || '')}" placeholder="${esc(backup.defaultDir())}"></div>
 <div class="field"><label>Folder kedua (flashdisk / folder jaringan, disarankan)</label><input type="text" name="backup_dir2" value="${esc(s.backup_dir2 || '')}" placeholder="mis. E:\\SIPA_Backup"></div></div>
 <button class="btn pri" type="submit">Simpan pengaturan</button></form>
-${isLocal(c.ip) ? `<div class="card"><h2>Update aplikasi</h2><p class="small muted">SIPA ${esc(VERSION)}. Cek dan pasang versi baru dari GitHub (butuh internet di komputer ini).</p>
+${isLocal(c.ip) ? `<div class="card"><h2>Update aplikasi</h2><p class="small muted">SIPA ${esc(VERSION)}. Update otomatis ${require('./update').autoEnabled() ? 'aktif' : 'nonaktif'}. Cek dan pasang versi baru (butuh internet di komputer ini).</p>
 <a class="btn" href="/update">Cek update</a></div>` : ''}
 ${isLocal(c.ip) ? `<div class="card"><h2>Server SIPA</h2>
 <p>Komputer ini adalah <b>server</b>: database ada di sini dan PC/HP lain mengakses lewat alamat di menu Cara Akses.

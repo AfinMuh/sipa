@@ -62,15 +62,15 @@ Versi pilot fokus pada satu kantor, satu PC server, tanpa lisensi; semua yang la
 
 ## Arsitektur & keputusan terkunci
 
-Satu proses Node di PC A melayani dua port: 3000 untuk petugas dan 3001 khusus form publik, dengan satu database SQLite sebagai satu-satunya sumber data.
+Satu proses Node di PC A melayani dua port: 7420 untuk petugas dan 7421 khusus form publik (bisa diubah di `data\config.json`; installer memilih pasangan kosong lain bila bentrok), dengan satu database SQLite sebagai satu-satunya sumber data.
 
 ```mermaid
 flowchart LR
-  staff["PC / HP petugas<br/>http://IP-PC-A:3000"] --> p3000
-  visitor["HP pengunjung<br/>scan QR WiFi + form<br/>http://IP-PC-A:3001"] --> p3001
+  staff["PC / HP petugas<br/>http://IP-PC-A:7420"] --> p3000
+  visitor["HP pengunjung<br/>scan QR WiFi + form<br/>http://IP-PC-A:7421"] --> p3001
   subgraph PCA["PC A - SIPA.exe (Node 22.23.5 SEA)"]
-    p3000["Port 3000 - petugas<br/>login, form, data, rekap, pengaturan, backup"] --> db[("SQLite sipa.db<br/>WAL + BEGIN IMMEDIATE")]
-    p3001["Port 3001 - publik<br/>daftar form + isi form"] --> db
+    p3000["Port 7420 - petugas<br/>login, form, data, rekap, pengaturan, backup"] --> db[("SQLite sipa.db<br/>WAL + BEGIN IMMEDIATE")]
+    p3001["Port 7421 - publik<br/>daftar form + isi form"] --> db
   end
   db --> backup["Backup harian (VACUUM INTO)<br/>Documents\\SIPA_Backup + folder kedua"]
 ```
@@ -87,7 +87,7 @@ Petugas dan pengunjung masuk lewat port berbeda, tetapi menulis ke database yang
 | SQLite mode WAL + transaksi `BEGIN IMMEDIATE` | Banyak PC menulis bersamaan tanpa nomor dobel |
 | HTML dirender server, JS klien minimal, tanpa build frontend | Ringan, offline, tidak ada CDN |
 | Dependensi runtime hanya `qrcode` | Penulis .xlsx, router HTTP, zip dibuat sendiri |
-| Port 3000 (petugas) terpisah dari 3001 (publik) | Tamu di WiFi yang sama tidak bisa membuka halaman admin |
+| Port petugas (7420) terpisah dari publik (7421) | Tamu di WiFi yang sama tidak bisa membuka halaman admin |
 | QR dibuat offline di server | Tidak bergantung layanan luar |
 | Data di `%LOCALAPPDATA%\SIPA\data` | Instal per-pengguna, tidak butuh hak admin kecuali firewall |
 | `SIPA.exe` sekaligus installer | Satu file untuk instal, update, uninstall |
@@ -108,7 +108,7 @@ Semua modul di tabel ini sudah dibangun di v0.1.0 dan tercakup uji end-to-end.
 | Template | Kosong, Pendaftaran Layanan, Buku Tamu, Agenda Surat Keluar, Survei Kepuasan | `templates.js` |
 | Penomoran | Format token `{KODE}` `{NO}` `{ROMAWI}` `{BLN}` `{THN}` `{TGL}`, digit 1–8, reset tahunan/bulanan/tidak. Pratinjau di builder | `forms.js` |
 | Input petugas | Simpan langsung dapat nomor resmi, status Tercatat | `routes-admin.js` |
-| Form publik | Port 3001, daftar form aktif, persetujuan data wajib, kode pendaftaran per perangkat, kuota, jadwal buka–tutup, 1 isian per HP | `routes-public.js` |
+| Form publik | Port publik (7421), daftar form aktif, persetujuan data wajib, kode pendaftaran per perangkat, kuota, jadwal buka–tutup, 1 isian per HP | `routes-public.js` |
 | Kotak masuk | Isian publik status Baru → Proses (dapat nomor resmi + catatan) atau Tolak (alasan wajib). Badge jumlah di menu | `routes-admin.js` |
 | Detail data | Semua isian, keterangan, riwayat perubahan per data | `routes-admin.js` |
 | Ubah & batal | Ubah isian dengan diff di riwayat. Batal dengan alasan; nomor tetap terpakai | `forms.js` |
@@ -118,8 +118,8 @@ Semua modul di tabel ini sudah dibangun di v0.1.0 dan tercakup uji end-to-end.
 | Export | .xlsx per form sesuai filter, header beku, kolom field diarsipkan ikut | `xlsx.js` |
 | Cetak | Poster QR A4 (QR WiFi + QR form), bukti pencatatan dengan kop & tanda tangan | `print.js` |
 | Teks cetak | Semua tulisan poster & bukti bisa diubah (judul, deskripsi, judul kotak QR, langkah, catatan kaki, teks pembuka/catatan bukti, label & nama tanda tangan). Urutan: per form → bawaan kantor (Pengaturan → Teks cetak) → bawaan SIPA. `**tebal**`, isi `-` = sembunyikan. Hanya admin | `printtext.js` |
-| Update aplikasi | Pengaturan → Update aplikasi (admin, hanya dari PC server): cek rilis terbaru di GitHub `AfinMuh/sipa`, unduh `SIPA.exe` di latar, cocokkan ukuran + SHA-256 + header `MZ`, backup `sebelum-update`, jalankan installer lewat `Start-Process`. Tanpa internet → pesan jelas, update manual lewat flashdisk | `update.js`, `routes-update.js` |
-| Chat petugas | Ruang "Semua Petugas" (semua pengguna aktif), pesan langsung 1:1, grup dengan anggota pilihan (tambah anggota, keluar grup). Kirim tanpa reload, pesan baru diambil tiap 3 detik, badge belum dibaca di menu. Hanya port 3000; pesan tidak bisa diubah/dihapus | `chat.js`, `routes-chat.js` |
+| Update aplikasi | Otomatis seperti app Murotal & Adzan (electron-updater): cek 3 menit setelah server nyala lalu tiap 6 jam, unduh di latar, pasang senyap (`SIPA.exe --update`, tanpa UAC) saat 10 menit tanpa aktivitas petugas, SIPA menyala lagi sendiri; versi baru dicatat `app.updated` di log. Bisa dimatikan. Manual: Pengaturan → Update aplikasi (admin, hanya dari PC server): cek rilis terbaru di GitHub `AfinMuh/sipa`, unduh `SIPA.exe` di latar, cocokkan ukuran + SHA-256 + header `MZ`, backup `sebelum-update`, jalankan installer lewat `Start-Process`. Tanpa internet → pesan jelas, update manual lewat flashdisk | `update.js`, `routes-update.js` |
+| Chat petugas | Ruang "Semua Petugas" (semua pengguna aktif), pesan langsung 1:1, grup dengan anggota pilihan (tambah anggota, keluar grup). Kirim tanpa reload, pesan baru diambil tiap 3 detik, badge belum dibaca di menu. Hanya port petugas; pesan tidak bisa diubah/dihapus | `chat.js`, `routes-chat.js` |
 | Pengaturan | Kop (nama, alamat, logo ≤ 400 KB), alamat server untuk QR, WiFi tamu, folder backup 1 & 2 | `routes-admin.js` |
 | Backup | Otomatis 1x/hari, manual, salin ke folder kedua, simpan 30 file, unduh, restore dengan backup pengaman | `backup.js` |
 | Log aktivitas | Semua aksi penting dengan pengguna, IP, detail | `db.js` |
@@ -181,7 +181,7 @@ Data tidak pernah keluar dari PC server; keamanan difokuskan pada tamu yang satu
 
 | Ancaman | Kontrol | Lokasi |
 | --- | --- | --- |
-| Tamu membuka halaman admin | Port 3001 hanya melayani `/`, `/f/*`, aset; selain itu 404 | `routes-public.js` |
+| Tamu membuka halaman admin | Port publik hanya melayani `/`, `/f/*`, aset; selain itu 404 | `routes-public.js` |
 | Tebak password | scrypt (N=16384) + salt; kunci 15 menit setelah 5x gagal per username+IP | `auth.js` |
 | Pencurian sesi | Token acak 32 byte, disimpan sebagai hash; cookie `HttpOnly`, `SameSite=Strict` | `auth.js`, `http.js` |
 | CSRF | POST ditolak jika `Origin`/`Referer` beda host | `http.js` |
@@ -200,7 +200,7 @@ Data tidak pernah keluar dari PC server; keamanan difokuskan pada tamu yang satu
 
 | Program | Peran |
 | --- | --- |
-| `SIPA-UI.exe` | Jendela aplikasi (WebView2). Belum ada server → jalankan `SIPA.exe --serve` tersembunyi, tunggu `/_sipa/ping`, lalu buka `http://localhost:3000`. Server gagal → dialog berisi baris `FATAL` terakhir dari `sipa.log`. Satu jendela utama (mutex); link tab baru (cetak) → jendela SIPA baru; situs luar → browser. `--server` = nyalakan server saja (Startup) |
+| `SIPA-UI.exe` | Jendela aplikasi (WebView2). Belum ada server → jalankan `SIPA.exe --serve` tersembunyi, tunggu `/_sipa/ping`, lalu buka `http://localhost:<port petugas>` (port dari `data\config.json`). Server gagal → dialog berisi baris `FATAL` terakhir dari `sipa.log`. Satu jendela utama (mutex); link tab baru (cetak) → jendela SIPA baru; situs luar → browser. `--server` = nyalakan server saja (Startup) |
 | `SIPA.exe --serve` | Server tanpa konsol. Tidak pernah masuk mode installer. Error fatal → tulis `sipa.log`, keluar kode 1 |
 | `SIPA.exe` (di folder instalasi, tanpa flag) | Serahkan ke `SIPA-UI.exe` lalu keluar |
 | `SIPA.exe --portable` | Mode lama untuk uji/dev: konsol + browser |
@@ -210,12 +210,12 @@ Data tidak pernah keluar dari PC server; keamanan difokuskan pada tamu yang satu
 1. Jika SIPA lama sedang berjalan, hentikan lewat `/_sipa/shutdown` dengan kunci dari `instance.key`.
 2. Tutup `SIPA-UI.exe` yang terbuka, salin diri ke `%LOCALAPPDATA%\SIPA\app\SIPA.exe` (coba ulang 10x jika file terkunci), ekstrak `SIPA-UI.exe` + 3 DLL WebView2 dari aset SEA ke folder yang sama.
 3. PowerShell tanpa admin: shortcut Desktop & Start Menu → `SIPA-UI.exe`; Startup → `SIPA-UI.exe --server` (saat login hanya server, tanpa jendela).
-4. PowerShell dengan **satu** prompt UAC: aturan firewall port 3000,3001 + aturan program, matikan sleep & hibernate saat dicolok listrik. Sukses ditandai file `firewall.ok`.
+4. PowerShell dengan **satu** prompt UAC: aturan firewall port petugas & publik (bawaan 7420,7421) + aturan program, matikan sleep & hibernate saat dicolok listrik. Sukses ditandai file `firewall.ok`.
 5. Buka `SIPA-UI.exe` yang terpasang, lalu installer menutup diri setelah 4 detik.
 
 **Mode server**
 
-- Jika port 3000 sudah dijawab SIPA → buka jendela SIPA (atau browser), lalu keluar (tidak menjalankan dua server).
+- Jika port petugas sudah dijawab SIPA → buka jendela SIPA (atau browser), lalu keluar (tidak menjalankan dua server).
 - Buka database, tulis `instance.key` baru. Jika port 3000/3001 sudah dijawab program lain → error jelas dengan nama programnya (Windows tidak selalu menolak bind ganda). Dengarkan di `::` (IPv4+IPv6), kembali ke `0.0.0.0` bila IPv6 mati.
 - Mode `--portable`: tampilkan banner alamat akses; buka `http://localhost:3000` (atau `/setup`) kecuali `--startup`. Error fatal → pesan jelas dan konsol tidak langsung tertutup.
 - Mode `--serve`: tanpa banner/browser; error fatal hanya ke `sipa.log` (ditampilkan `SIPA-UI.exe`).
@@ -328,7 +328,7 @@ Ekstrak `SIPA-source.zip`, buka folder `sipa-app/` di Claude Code, lalu baca `CL
 | `src/db.js` | Skema, helper `q()` (cache statement, ubah `undefined`/boolean), `tx()` = `BEGIN IMMEDIATE`, pengaturan, `audit()` |
 | `src/forms.js` | Domain: form, validasi, penomoran, pencatatan, kotak masuk, rekap, export |
 | `src/routes-admin.js` | Semua halaman petugas (port 3000) |
-| `src/routes-public.js` | Form publik (port 3001) |
+| `src/routes-public.js` | Form publik (port 7421) |
 | `src/http.js` | Router, cookie, body, CSRF, header keamanan, halaman error |
 | `src/ui.js` | CSS, JS klien (form builder), layout, render field |
 | `src/print.js` | Poster QR A4, bukti pencatatan, CSS cetak |

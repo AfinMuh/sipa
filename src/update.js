@@ -1,7 +1,9 @@
 'use strict';
-// Update aplikasi dari GitHub Releases (github.com/AfinMuh/sipa).
-// Hanya dipicu manual oleh admin dari komputer server; butuh internet di komputer itu saja.
-// Alur: cek rilis terbaru -> unduh SIPA.exe ke data\update -> cocokkan ukuran + SHA-256 -> jalankan (mode installer = update).
+// Update aplikasi dari GitHub Releases (github.com/AfinMuh/sipa), meniru alur app Murotal & Adzan (electron-updater):
+//   cek otomatis (3 menit setelah server nyala, lalu tiap 6 jam) -> unduh otomatis di latar -> cocokkan ukuran + SHA-256
+//   -> pasang senyap saat SIPA sedang tidak dipakai petugas (10 menit tanpa aktivitas) -> SIPA menyala lagi sendiri.
+// Bisa dimatikan: Pengaturan -> Update aplikasi -> Update otomatis. Admin juga bisa cek/pasang manual kapan saja.
+// Butuh internet di komputer server saat cek/unduh saja; tanpa internet SIPA tetap berjalan normal.
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
@@ -16,7 +18,19 @@ const DRY_RUN = process.env.SIPA_UPDATE_DRYRUN === '1'; // uji: unduh & periksa,
 const ASSET = 'SIPA.exe';
 
 // Keadaan proses update (satu per server)
-const state = { status: 'idle', info: null, received: 0, total: 0, file: null, error: null, at: null };
+const state = { status: 'idle', info: null, received: 0, total: 0, file: null, error: null, at: null, auto: false, lastCheck: null, by: null };
+
+const ms = (env, def) => Number(process.env[env]) || def;
+const FIRST_CHECK_MS = ms('SIPA_UPDATE_FIRST_MS', 3 * 60 * 1000);
+const CHECK_EVERY_MS = ms('SIPA_UPDATE_EVERY_MS', 6 * 60 * 60 * 1000);
+const TRY_INSTALL_MS = ms('SIPA_UPDATE_TRY_MS', 60 * 1000);
+const IDLE_MS = ms('SIPA_UPDATE_IDLE_MS', 10 * 60 * 1000);
+
+// Aktivitas petugas terakhir (diisi middleware; polling chat & cek latar tidak dihitung)
+let lastActivity = 0;
+const touch = () => { lastActivity = Date.now(); };
+const idleFor = () => Date.now() - lastActivity;
+const autoEnabled = () => db.getSetting('auto_update', '1') !== '0';
 
 // "0.2.0" > "0.1.0-pilot"; versi tanpa akhiran (rilis) > versi dengan akhiran (pra-rilis) yang intinya sama
 function parse(v) {
@@ -37,22 +51,23 @@ const updateDir = () => path.join(path.dirname(db.file()), 'update');
 
 function friendly(e) {
   const code = (e && (e.cause && e.cause.code)) || (e && e.code) || '';
-  if (e && e.name === 'TimeoutError') return 'Server GitHub tidak menjawab (waktu habis). Periksa internet komputer ini lalu coba lagi.';
+  if (e && e.name === 'TimeoutError') return 'Server update tidak menjawab (waktu habis). Periksa internet komputer ini lalu coba lagi.';
   if (/ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|ENETUNREACH|ETIMEDOUT/.test(code) || /fetch failed/.test(String(e && e.message))) {
-    return 'Tidak bisa terhubung ke GitHub. Komputer server perlu internet untuk cek update. SIPA tetap bisa dipakai seperti biasa.';
+    return 'Tidak bisa terhubung ke server update. Komputer server perlu internet untuk cek update. SIPA tetap bisa dipakai seperti biasa.';
   }
   return (e && e.message) || String(e);
 }
 
 async function check() {
-  state.status = 'checking'; state.error = null;
+  if (['checking', 'downloading', 'ready', 'installing'].includes(state.status)) return state.info;
+  state.status = 'checking'; state.error = null; state.lastCheck = now();
   try {
     const res = await fetch(API, {
       headers: { 'User-Agent': 'SIPA-updater', Accept: 'application/vnd.github+json' },
       signal: AbortSignal.timeout(15000),
     });
-    if (res.status === 404) throw new Error('Belum ada rilis SIPA di GitHub.');
-    if (!res.ok) throw new Error(`GitHub menjawab ${res.status}. Coba lagi beberapa saat lagi.`);
+    if (res.status === 404) throw new Error('Belum ada versi SIPA yang diterbitkan.');
+    if (!res.ok) throw new Error(`Server update menjawab ${res.status}. Coba lagi beberapa saat lagi.`);
     const r = await res.json();
     const asset = (r.assets || []).find((a) => a.name === ASSET);
     const latest = String(r.tag_name || '').replace(/^v/i, '');
@@ -99,7 +114,7 @@ function startDownload(log) {
       if (info.size && state.received !== info.size) throw new Error('Ukuran file unduhan tidak cocok (unduhan terputus?). Coba lagi.');
       if (!first || first.toString('latin1') !== 'MZ') throw new Error('File unduhan bukan program Windows. Update dibatalkan.');
       const sum = hash.digest('hex');
-      if (info.sha256 && sum !== info.sha256) throw new Error('Sidik file (SHA-256) tidak cocok dengan rilis di GitHub. File dibuang, update dibatalkan.');
+      if (info.sha256 && sum !== info.sha256) throw new Error('Sidik file (SHA-256) tidak cocok dengan rilis resmi. File dibuang, update dibatalkan.');
       fs.renameSync(part, final);
       state.file = final; state.sha256 = sum; state.status = 'ready';
       log(`Update ${info.latest} terunduh: ${final} (sha256 ${sum})`);
@@ -111,18 +126,54 @@ function startDownload(log) {
   })();
 }
 
-// Jalankan SIPA.exe baru dalam mode installer. Installer menghentikan server ini, menyalin, lalu membuka SIPA lagi.
+// Jalankan SIPA.exe baru dengan --update: installer senyap (tanpa jendela, tanpa UAC karena firewall sudah dibuka saat
+// instalasi pertama) yang menghentikan server ini, menyalin, lalu menyalakan SIPA lagi (jendela dibuka lagi bila tadi terbuka).
 // Lewat Start-Process agar tidak ikut mati bersama proses ini (job object libuv di Windows).
-function install() {
+function install(by = 'admin') {
   if (state.status !== 'ready' || !state.file || !fs.existsSync(state.file)) throw new Error('File update belum siap. Unduh dulu.');
-  if (DRY_RUN) return { dryRun: true, file: state.file };
+  state.by = by;
+  if (DRY_RUN) { // uji: tidak ada installer; catat lalu kembali siaga agar skenario berikutnya bisa jalan
+    state.dryInstalled = { version: state.info.latest, by, at: now() };
+    state.status = 'idle';
+    return { dryRun: true, file: state.file };
+  }
   if (process.platform !== 'win32' || !process.execPath.toLowerCase().endsWith('sipa.exe')) {
     throw new Error('Pasang otomatis hanya untuk SIPA.exe di Windows. Jalankan file ini secara manual: ' + state.file);
   }
-  const ps = `Start-Process -FilePath '${state.file.replace(/'/g, "''")}'`;
+  const ps = `Start-Process -FilePath '${state.file.replace(/'/g, "''")}' -ArgumentList '--update' -WindowStyle Hidden`;
   const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', ps], { windowsHide: true });
   if (r.status !== 0) throw new Error('Installer update gagal dijalankan: ' + String(r.stderr || '').trim());
+  state.status = 'installing';
   return { dryRun: false, file: state.file };
 }
 
-module.exports = { state, check, startDownload, install, compare, RELEASES_PAGE, REPO, DRY_RUN };
+// ---------------------------------------------------------------- otomatis (seperti electron-updater)
+// enabled: hanya SIPA.exe yang terpasang (bukan --portable / kode sumber), atau mode uji (SIPA_UPDATE_DRYRUN=1)
+function startAuto({ log, enabled, beforeInstall }) {
+  state.auto = !!enabled;
+  if (!enabled) return;
+  const auto = async () => {
+    if (!autoEnabled()) return;
+    try {
+      const i = await check();
+      if (i && i.newer && i.url && state.status === 'checked') {
+        log(`Update otomatis: versi ${i.latest} tersedia, mengunduh...`);
+        startDownload(log);
+      }
+    } catch (e) { log(`Update otomatis: ${e.message}`); }
+  };
+  const tryInstall = () => {
+    if (state.status !== 'ready' || !autoEnabled()) return;
+    if (idleFor() < IDLE_MS) return; // tunggu sampai petugas tidak sedang memakai SIPA
+    try {
+      if (beforeInstall) beforeInstall(state.info.latest);
+      const r = install('otomatis');
+      log(`Update otomatis ${state.info.latest} dipasang${r.dryRun ? ' (mode uji, installer tidak dijalankan)' : ''}.`);
+    } catch (e) { state.status = 'error'; state.error = e.message; log(`Update otomatis gagal dipasang: ${e.message}`); }
+  };
+  setTimeout(auto, FIRST_CHECK_MS).unref();
+  setInterval(auto, CHECK_EVERY_MS).unref();
+  setInterval(tryInstall, TRY_INSTALL_MS).unref();
+}
+
+module.exports = { state, check, startDownload, install, startAuto, touch, idleFor, autoEnabled, compare, RELEASES_PAGE, REPO, DRY_RUN, IDLE_MS };

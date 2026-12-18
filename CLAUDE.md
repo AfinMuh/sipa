@@ -13,7 +13,7 @@ tutup jendela saja (server tetap jalan) atau matikan server juga.
 npm install
 npm run vendor                      # node.exe Windows 22.23.5 + DLL WebView2 -> vendor/
 npm run build                       # -> dist/SIPA.exe (+ SIPA-UI.exe di dalamnya; build Linux: tanpa jendela + dist/sipa-linux)
-npm test                            # E2E: server dari kode sumber, data bersih, port 3100/3101
+npm test                            # E2E: server dari kode sumber, data bersih, port 3100/3101 (+ uji pilih port)
 npm run test:exe                    # E2E yang sama terhadap dist/SIPA.exe --portable (atau sipa-linux)
 ```
 
@@ -21,7 +21,7 @@ Sekali saja untuk uji: `python -m venv .venv` lalu `.venv` dipasangi `playwright
 `python -m playwright install chromium` (`tests/run.mjs` otomatis memakai `.venv` bila ada, atau `SIPA_PYTHON`).
 
 Jalankan dari kode tanpa build: `SIPA_HOME=/tmp/sipa node src/main.js --startup`.
-Uji tidak memakai port 3000/3001 agar tidak bentrok dengan SIPA/aplikasi lain yang sedang jalan.
+Port bawaan 7420/7421 (`src/config.js`: env > `data\config.json` > bawaan; installer memilih pasangan kosong). Uji memakai 3100/3101.
 
 ## Aturan wajib
 
@@ -37,8 +37,8 @@ Uji tidak memakai port 3000/3001 agar tidak bentrok dengan SIPA/aplikasi lain ya
 - Teks ke pengguna dalam Bahasa Indonesia sederhana; pesan error bilang langkah berikutnya.
 - CSP melarang script inline: JS klien hanya di `ui.JS` (`/assets/app.js`). Data ke JS klien lewat `<script type="application/json">`.
 - Semua output HTML lewat `esc()`.
-- Halaman port 3000 otomatis lewat middleware login; batasi peran dengan `need(c, 'operator' | 'admin')`.
-- Port 3001 (publik) hanya boleh melayani daftar form & halaman isi form. Jangan pernah menambah rute admin di `routes-public.js`.
+- Halaman port petugas otomatis lewat middleware login; batasi peran dengan `need(c, 'operator' | 'admin')`.
+- Port publik hanya boleh melayani daftar form & halaman isi form. Jangan pernah menambah rute admin di `routes-public.js`.
 - Waktu disimpan string lokal `YYYY-MM-DD HH:MM:SS` (`util.now()`), jangan ISO/UTC.
 - Fitur baru = tambah skenario di `tests/e2e.py` sebelum dianggap selesai.
 
@@ -53,7 +53,8 @@ Uji tidak memakai port 3000/3001 agar tidak bentrok dengan SIPA/aplikasi lain ya
 | `src/forms.js` | Domain: form, validasi, penomoran, pencatatan, kotak masuk, rekap, export |
 | `src/routes-admin.js` | Semua halaman petugas (kecuali chat) |
 | `src/chat.js`, `src/routes-chat.js` | Chat antar petugas: domain (ruang all/dm/group, belum dibaca) & halaman |
-| `src/update.js`, `src/routes-update.js` | Update dari GitHub Releases (`AfinMuh/sipa`): cek, unduh + SHA-256, jalankan installer |
+| `src/config.js` | Folder data/aplikasi & port (config.json, pilih port kosong saat instalasi) |
+| `src/update.js`, `src/routes-update.js` | Update otomatis dari GitHub Releases (`AfinMuh/sipa`): cek, unduh + SHA-256, pasang senyap `--update` saat senggang |
 | `.github/workflows/build.yml` | CI Windows: build + uji E2E; tag `v*` → Release berisi `SIPA.exe` |
 | `src/printtext.js` | Teks cetak yang bisa diubah (per form → bawaan kantor → bawaan SIPA) |
 | `src/routes-public.js` | Form publik |
@@ -73,6 +74,7 @@ Uji tidak memakai port 3000/3001 agar tidak bentrok dengan SIPA/aplikasi lain ya
 - Di uji Playwright jangan pakai `wait_for_function`/`evaluate` string untuk menunggu: CSP halaman melarang eval. Pakai loop Python + locator.
 - Versi di `package.json` dan `src/util.js` harus sama (build berhenti kalau beda). Rilis = tag `vX.Y.Z` (lihat README → Rilis).
 - Uji update memakai rilis GitHub tiruan di `e2e.py` + `SIPA_UPDATE_API`/`SIPA_UPDATE_DRYRUN=1` (diset `tests/run.mjs`).
+- Tampilan aplikasi tidak menyebut GitHub (akan ada landing page sendiri); URL hanya di `update.js`.
 - **Belum teruji:** Windows 10, auto-start setelah restart, akses dari PC/HP lain, antivirus.
 - Uji installer jangan dari dalam aplikasi Claude desktop: tulisan ke `%LOCALAPPDATA%` dialihkan ke folder virtual MSIX. Pakai Terminal biasa.
 - Di Windows, proses anak Node mati saat Node keluar (job object libuv). Proses yang harus hidup lebih lama → jalankan lewat `Start-Process` dari PowerShell (lihat `uninstall()`).

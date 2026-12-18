@@ -37,7 +37,7 @@ static class Program
     [STAThread]
     static int Main(string[] args)
     {
-        Port = EnvInt("SIPA_PORT", 3000);
+        Port = EnvInt("SIPA_PORT", ConfigPort());
         BaseUrl = "http://localhost:" + Port + "/";
         bool serverOnly = args.Contains("--server");
 
@@ -63,6 +63,20 @@ static class Program
             Application.Run(new MainForm(BaseUrl, true));
         }
         return 0;
+    }
+
+    // Sama dengan src/config.js: data\config.json ("port"), bawaan 7420
+    static int ConfigPort()
+    {
+        try
+        {
+            var json = File.ReadAllText(Path.Combine(DataDir(), "config.json"), Encoding.UTF8);
+            var m = System.Text.RegularExpressions.Regex.Match(json, "\"port\"\\s*:\\s*(\\d+)");
+            int v;
+            if (m.Success && int.TryParse(m.Groups[1].Value, out v) && v >= 1024 && v <= 65535) return v;
+        }
+        catch { }
+        return 7420;
     }
 
     static int EnvInt(string name, int dflt)

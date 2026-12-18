@@ -89,6 +89,19 @@ async function stopRunning(port, dataDir) {
   return false;
 }
 
+// SIPA lama bisa berjalan di port lain (config.json baru / versi lama): hentikan lewat port yang ia catat,
+// lalu bila exe terpasang masih dipakai proses lain, hentikan proses itu (pilihan terakhir).
+async function stopAll(ports, dataDir, installedExe) {
+  let recorded = 0;
+  try { recorded = Number(fs.readFileSync(path.join(dataDir, 'instance.port'), 'utf8').trim()) || 0; } catch { /* versi lama */ }
+  for (const p of [...new Set([recorded, ports[0], 3000].filter(Boolean))]) {
+    if (!(await stopRunning(p, dataDir))) return false;
+  }
+  const ps = `Get-CimInstance Win32_Process -Filter "Name='SIPA.exe'" | Where-Object { $_.ProcessId -ne ${process.pid} -and $_.ExecutablePath -eq ${psq(installedExe)} } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`;
+  spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { stdio: 'ignore', windowsHide: true });
+  return true;
+}
+
 async function copyWithRetry(src, dst) {
   for (let i = 0; i < 10; i++) {
     try { fs.copyFileSync(src, dst); return; } catch (e) {
@@ -141,16 +154,22 @@ Set-Content -LiteralPath ${psq(marker)} -Value 'ok' -Encoding ASCII
 `;
 }
 
-async function install({ installDir, installedExe, dataDir, ports }) {
+const uiRunning = () => /SIPA-UI\.exe/i.test(spawnSync('tasklist.exe', ['/FI', 'IMAGENAME eq SIPA-UI.exe', '/FO', 'CSV', '/NH'],
+  { encoding: 'utf8', windowsHide: true }).stdout || '');
+
+// silent (SIPA.exe --update dari update otomatis): tanpa UAC (firewall & setelan sleep sudah diatur saat instalasi pertama,
+// path exe tetap sama), lalu nyalakan lagi: jendela dibuka lagi bila tadi terbuka, kalau tidak hanya server.
+async function install({ installDir, installedExe, dataDir, ports, silent = false }) {
   console.log('\n  ==============================================');
   console.log('   SIPA — Instalasi');
   console.log('  ==============================================\n');
   fs.mkdirSync(installDir, { recursive: true });
   fs.mkdirSync(dataDir, { recursive: true });
 
-  const stopped = await stopRunning(ports[0], dataDir);
+  const stopped = await stopAll(ports, dataDir, installedExe);
   if (!stopped) throw new Error('SIPA lama masih berjalan. Tutup jendela "SIPA Server" lalu jalankan installer lagi.');
 
+  const reopenUi = silent && uiRunning();
   closeUi();
   console.log('  • Menyalin aplikasi...');
   await copyWithRetry(process.execPath, installedExe);
@@ -163,6 +182,12 @@ async function install({ installDir, installedExe, dataDir, ports }) {
   writePs1(sc, hasUi ? shortcutsScript(uiExe, installDir, '--server') : shortcutsScript(installedExe, installDir));
   if (!runPs1(sc)) console.log('    ! Shortcut gagal dibuat. Jalankan SIPA dari: ' + installedExe);
   fs.rmSync(sc, { force: true });
+
+  if (silent) {
+    if (hasUi) spawn(uiExe, reopenUi ? [] : ['--server'], { detached: true, stdio: 'ignore', cwd: installDir }).unref();
+    else spawn(installedExe, ['--serve'], { detached: true, stdio: 'ignore', cwd: installDir, windowsHide: true }).unref();
+    return { firewall: null, silent: true };
+  }
 
   console.log('  • Membuka akses jaringan (Windows Firewall).');
   console.log('    >> Akan muncul pertanyaan izin Windows. Pilih "Yes / Ya". <<');
@@ -199,7 +224,7 @@ if (Test-Path -LiteralPath ${psq(powerFile)}) {
 async function uninstall({ installedExe, dataDir, ports }) {
   console.log('\n  Menghapus SIPA dari komputer ini (data TIDAK dihapus)...');
   closeUi();
-  if (!(await stopRunning(ports[0], dataDir))) {
+  if (!(await stopAll(ports, dataDir, installedExe))) {
     console.log('  ! SIPA masih berjalan. Tutup jendela "SIPA Server" lalu jalankan uninstall lagi.');
     return false;
   }
