@@ -58,6 +58,8 @@ Port bawaan 7420/7421 (`src/config.js`: env > `data\config.json` > bawaan; insta
 | `.github/workflows/build.yml` | CI Windows: build + uji E2E; tag `v*` → Release berisi `SIPA.exe` |
 | `src/approval.js`, `src/routes-approval.js` | Persetujuan: siapa boleh menyetujui (penyetuju form / delegasi berlaku), setujui/tolak, delegasi |
 | `src/report.js`, `src/routes-report.js` | Laporan per form per periode (tren, status, petugas, penyetuju, sebaran jawaban) + export Excel |
+| `src/addons.js` | Registri add-on (edisi `open` = semua tersedia; nanti dicek lisensi), nyala/mati di Pengaturan → Add-on |
+| `src/quotes.js`, `src/routes-quote.js`, `src/quote-print.js` | Add-on Penawaran: penanda tangan (level), format surat (kop, isi `{{kode}}`, isian, tabel harga + pajak, penutup, catatan kaki), terbit bernomor, ubah, batal, cetak A4 |
 | `src/charts.js` | Grafik SVG/HTML buatan sendiri (palet tervalidasi, tooltip `data-tip`, tabel data) |
 | `src/printtext.js` | Teks cetak yang bisa diubah (per form → bawaan kantor → bawaan SIPA) |
 | `src/routes-public.js` | Form publik |
@@ -78,6 +80,8 @@ Port bawaan 7420/7421 (`src/config.js`: env > `data\config.json` > bawaan; insta
 - Versi di `package.json` dan `src/util.js` harus sama (build berhenti kalau beda). Rilis = tag `vX.Y.Z` (lihat README → Rilis).
 - Uji update memakai rilis GitHub tiruan di `e2e.py` + `SIPA_UPDATE_API`/`SIPA_UPDATE_DRYRUN=1` (diset `tests/run.mjs`).
 - 18 Des 2026 (v0.4.0): laporan & grafik per form, tampilan baru (ikon menu, top bar, kartu KPI), form ber-persetujuan + delegasi; 128/128.
+- 18 Des 2026 (v0.5.0): add-on **Penawaran** (edisi open); 165/165. Surat menyimpan salinan teks format (`snapshot_json`), gambar kop/ttd diambil langsung dari format/penanda tangan. Urutan ttd: level terendah kanan atas → kiri atas → kanan bawah → kiri bawah; ganjil = tertinggi di tengah bawah (`quotes.signerRows`).
+- Rute add-on wajib diawali `addons.require('<key>')` (404 bila mati).
 - Database lama otomatis dimigrasi (`db.migrate()` membangun ulang tabel `records` untuk status `menunggu`).
 - Tampilan aplikasi tidak menyebut GitHub (akan ada landing page sendiri); URL hanya di `update.js`.
 - **Belum teruji:** Windows 10, auto-start setelah restart, akses dari PC/HP lain, antivirus.

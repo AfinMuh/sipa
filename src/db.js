@@ -161,6 +161,63 @@ CREATE TABLE IF NOT EXISTS delegations (
   revoked_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_delegations_to ON delegations(to_user, end_date);
+-- Add-on Penawaran: penanda tangan, format (template) surat, dan surat penawaran yang diterbitkan
+CREATE TABLE IF NOT EXISTS quote_signers (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  title TEXT,
+  label TEXT,
+  level INTEGER NOT NULL DEFAULT 1,
+  user_id INTEGER REFERENCES users(id),
+  sign_image TEXT,
+  active INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS quote_templates (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  is_active INTEGER NOT NULL DEFAULT 1,
+  number_code TEXT NOT NULL,
+  number_format TEXT NOT NULL DEFAULT '{NO}/{KODE}/{ROMAWI}/{THN}',
+  number_reset TEXT NOT NULL DEFAULT 'tahunan' CHECK (number_reset IN ('tahunan','bulanan','tidak')),
+  number_pad INTEGER NOT NULL DEFAULT 3,
+  kop_mode TEXT NOT NULL DEFAULT 'kantor' CHECK (kop_mode IN ('kantor','teks','gambar','tanpa')),
+  kop_logo TEXT,
+  kop_text TEXT,
+  kop_image TEXT,
+  body TEXT NOT NULL,
+  closing TEXT,
+  footer TEXT,
+  fields_json TEXT,
+  items_enabled INTEGER NOT NULL DEFAULT 1,
+  tax_percent REAL NOT NULL DEFAULT 0,
+  signers_json TEXT,
+  created_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS quotes (
+  id INTEGER PRIMARY KEY,
+  template_id INTEGER NOT NULL REFERENCES quote_templates(id),
+  number TEXT NOT NULL,
+  letter_date TEXT NOT NULL,
+  values_json TEXT NOT NULL,
+  items_json TEXT,
+  signers_json TEXT,
+  snapshot_json TEXT NOT NULL,
+  total REAL NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'terbit' CHECK (status IN ('terbit','batal')),
+  created_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL,
+  updated_by INTEGER REFERENCES users(id),
+  updated_at TEXT NOT NULL,
+  void_reason TEXT,
+  voided_by INTEGER REFERENCES users(id),
+  voided_at TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_quotes_number ON quotes(template_id, number);
+CREATE INDEX IF NOT EXISTS idx_quotes_time ON quotes(created_at);
 INSERT OR IGNORE INTO chat_rooms (id, kind, name, created_at)
   VALUES (1, 'all', 'Semua Petugas', strftime('%Y-%m-%d %H:%M:%S', 'now', 'localtime'));
 `;

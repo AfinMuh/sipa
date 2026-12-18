@@ -141,6 +141,23 @@ dl.kv dt:last-of-type,dl.kv dd:last-of-type{border-bottom:0}
 .pub .card{padding:18px 16px}.pub .btn.pri{width:100%;justify-content:center;padding:13px;font-size:16px}
 .regcode{font-family:Consolas,monospace;font-size:30px;font-weight:800;letter-spacing:.04em;text-align:center;padding:16px;border:2px dashed var(--pri);border-radius:12px;margin:14px 0;background:var(--pri-soft)}
 .hp{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}
+/* Add-on Penawaran */
+.addon{display:flex;gap:14px;justify-content:space-between;align-items:center;padding:12px 0;border-top:1px solid var(--line)}.addon:first-of-type{border-top:0}
+.chips{display:flex;flex-wrap:wrap;gap:5px;margin:0 0 8px}.chip{font:12px "Cascadia Mono",Consolas,monospace;background:var(--pri-soft);color:var(--pri);border:1px solid #c8e0e2;border-radius:6px;padding:2px 7px;cursor:pointer}
+.chip:hover{background:#d3eaec}
+textarea.letter-text{font:13px/1.55 "Cascadia Mono",Consolas,monospace;tab-size:16;-moz-tab-size:16;white-space:pre}
+table.rep td{padding:5px 6px;vertical-align:middle}table.rep input,table.rep select{min-width:0}table.rep td.lt{white-space:nowrap;font-variant-numeric:tabular-nums}
+.radios{display:flex;flex-wrap:wrap;gap:8px 18px;margin-bottom:12px}.radios label,label.check{display:inline-flex;gap:7px;align-items:center;font-weight:500;cursor:pointer}
+.sgchecks{display:flex;flex-direction:column;gap:8px;align-items:flex-start}.sgchecks label.check{display:flex}
+.sigprev-wrap{border:1px dashed var(--line2);border-radius:10px;padding:12px;background:#fafbfc}
+.sigprev{display:flex;justify-content:space-between;gap:10px;margin:6px 0}.sigprev.one{justify-content:flex-end}.sigprev.mid{justify-content:center}
+.sigbox{width:44%;min-height:62px;border:1px solid var(--line2);background:#fff;border-radius:8px;padding:7px 9px;text-align:center;display:flex;flex-direction:column;justify-content:center;font-size:12.5px;line-height:1.3}
+.sigbox span{color:var(--muted)}.sigbox small{color:var(--pri);font-weight:600}
+.signer-row{display:grid;grid-template-columns:1.3fr 1.3fr 64px 1.2fr 1.2fr 90px 104px auto;gap:6px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}
+.signer-row.head{border-top:0;padding-top:0;font-size:11.5px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);font-weight:600}
+.signer-row.off input,.signer-row.off select{opacity:.6}.signer-row>*{min-width:0}
+@media(max-width:1100px){.signer-row{grid-template-columns:1fr 1fr 64px}.signer-row.head{display:none}}
+a.card.pick{display:block;text-decoration:none;color:inherit;transition:border-color .15s}a.card.pick:hover{border-color:var(--pri)}
 `;
 
 const JS = `
@@ -207,6 +224,89 @@ const JS = `
   }
   document.addEventListener('mousemove', tipShow);
   document.addEventListener('mouseleave', function(){ if (tip) tip.hidden = true; });
+
+  // ---------------- Add-on Penawaran ----------------
+  // Gambar -> data URL ke input tersembunyi (kop, ttd)
+  document.querySelectorAll('input[type=file][data-dataurl]').forEach(function(inp){
+    var id = inp.getAttribute('data-dataurl'), max = (Number(inp.getAttribute('data-max')) || 900) * 1024;
+    inp.addEventListener('change', function(){
+      var f = inp.files[0]; if (!f) return;
+      if (f.size > max) { alert('Gambar maksimal ' + Math.round(max/1024) + ' KB. Kecilkan dulu ukurannya.'); inp.value=''; return; }
+      var r = new FileReader();
+      r.onload = function(){ document.getElementById(id).value = r.result; var c = document.getElementById(id+'_clear'); if (c) c.value='';
+        var p = document.getElementById(id+'_prev'); if (p) { p.src = r.result; p.hidden = false; } };
+      r.readAsDataURL(f);
+    });
+  });
+  document.querySelectorAll('[data-clear-img]').forEach(function(b){ b.addEventListener('click', function(){
+    var id = b.getAttribute('data-clear-img');
+    document.getElementById(id).value=''; var c = document.getElementById(id+'_clear'); if (c) c.value='1';
+    var p = document.getElementById(id+'_prev'); if (p) p.hidden = true;
+    var f = document.querySelector('input[data-dataurl="'+id+'"]'); if (f) f.value='';
+  }); });
+  // Baris berulang (isian format, barang/jasa)
+  document.addEventListener('click', function(e){
+    var a = e.target.closest && e.target.closest('[data-add-row]');
+    if (a) { var id = a.getAttribute('data-add-row'), tb = document.getElementById(id), tp = document.getElementById(id+'_tpl');
+      if (tb && tp) { tb.appendChild(tp.content.cloneNode(true)); var last = tb.lastElementChild; var i = last && last.querySelector('input'); if (i) i.focus(); qcalc(); } }
+    var d = e.target.closest && e.target.closest('[data-del-row]');
+    if (d) { var tr = d.closest('tr'); if (tr) tr.remove(); qcalc(); }
+    var ins = e.target.closest && e.target.closest('[data-insert]');
+    if (ins) { var ta = document.getElementById(ins.getAttribute('data-target')); if (ta) { var t = ins.getAttribute('data-insert'), s = ta.selectionStart, en = ta.selectionEnd;
+      ta.value = ta.value.slice(0, s) + t + ta.value.slice(en); ta.focus(); ta.selectionStart = ta.selectionEnd = s + t.length; } }
+  });
+  // Tab di isi surat = karakter Tab (rata kolom)
+  document.querySelectorAll('textarea[data-tabs]').forEach(function(ta){ ta.addEventListener('keydown', function(e){
+    if (e.key !== 'Tab' || e.shiftKey || e.ctrlKey || e.altKey) return;
+    e.preventDefault(); var s = ta.selectionStart; ta.value = ta.value.slice(0, s) + '\t' + ta.value.slice(ta.selectionEnd); ta.selectionStart = ta.selectionEnd = s + 1;
+  }); });
+  // Jenis kop
+  var km = document.querySelectorAll('[data-kopmode]');
+  function kopToggle(){ var v = 'kantor'; km.forEach(function(r){ if (r.checked) v = r.value; });
+    document.querySelectorAll('.kop-teks').forEach(function(el){ el.hidden = v !== 'teks'; });
+    document.querySelectorAll('.kop-gambar').forEach(function(el){ el.hidden = v !== 'gambar'; });
+    document.querySelectorAll('.kop-kantor').forEach(function(el){ el.hidden = v !== 'kantor'; }); }
+  if (km.length) { km.forEach(function(r){ r.addEventListener('change', kopToggle); }); kopToggle(); }
+  // Hitung total barang/jasa
+  function rp(n){ return 'Rp ' + Math.round(n).toLocaleString('id-ID'); }
+  function qcalc(){
+    var t = document.getElementById('qi'); if (!t) return;
+    var sub = 0;
+    t.querySelectorAll('#qi_rows tr').forEach(function(tr){
+      var q = parseFloat((tr.querySelector('[name=it_qty]')||{}).value) || 0, p = parseFloat((tr.querySelector('[name=it_price]')||{}).value) || 0;
+      var lt = Math.round(q * p); sub += lt; var c = tr.querySelector('.lt'); if (c) c.textContent = lt ? rp(lt) : '';
+    });
+    var tax = Math.round(sub * (parseFloat(t.getAttribute('data-tax')) || 0) / 100);
+    var a = document.getElementById('qi_sub'), b = document.getElementById('qi_tax'), z = document.getElementById('qi_total');
+    if (a) a.textContent = rp(sub); if (b) b.textContent = rp(tax); if (z) z.textContent = rp(sub + tax);
+  }
+  document.addEventListener('input', function(e){ if (e.target.closest && e.target.closest('#qi')) qcalc(); if (e.target.closest && e.target.closest('#sg_table')) sgPreview(); });
+  qcalc();
+  // Pratinjau posisi tanda tangan: level terendah kanan atas, lalu kiri atas, kanan bawah, kiri bawah; ganjil -> tertinggi di tengah
+  function sgBox(s){ var d = document.createElement('div'); d.className = 'sigbox';
+    if (s) { var b = document.createElement('b'); b.textContent = s.name; var sp = document.createElement('span'); sp.textContent = s.title;
+      var sm = document.createElement('small'); sm.textContent = 'level ' + s.level; d.appendChild(b); d.appendChild(sp); d.appendChild(sm); }
+    else d.style.visibility = 'hidden';
+    return d; }
+  function sgPreview(){
+    var out = document.getElementById('sg_preview'); if (!out) return;
+    var list = [];
+    document.querySelectorAll('#sg_table tbody tr').forEach(function(tr, i){
+      var cb = tr.querySelector('[data-sg]'); if (!cb || !cb.checked) return;
+      list.push({ i: i, name: tr.querySelector('[data-sg-name]').textContent, title: tr.querySelector('[data-sg-title]').textContent,
+        level: parseInt(tr.querySelector('[data-sg-level]').value, 10) || 1 });
+    });
+    list.sort(function(a, b){ return (a.level - b.level) || (a.i - b.i); });
+    out.textContent = '';
+    if (!list.length) { out.textContent = 'Belum ada yang dipilih.'; return; }
+    function row(cls, kids){ var r = document.createElement('div'); r.className = 'sigprev' + (cls ? ' ' + cls : ''); kids.forEach(function(k){ r.appendChild(k); }); out.appendChild(r); }
+    if (list.length === 1) { row('one', [sgBox(list[0])]); return; }
+    for (var k = 0; k < list.length; k += 2) {
+      if (k + 1 < list.length) row('', [sgBox(list[k+1]), sgBox(list[k])]); else row('mid', [sgBox(list[k])]);
+    }
+  }
+  document.addEventListener('change', function(e){ if (e.target.closest && e.target.closest('#sg_table')) sgPreview(); });
+  sgPreview();
 
   // ---------------- Form builder ----------------
   var root = document.getElementById('builder');
@@ -363,11 +463,12 @@ const ICON = {
   panduan: 'M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2zM4 19V5',
   account: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21c0-4 4-6 8-6s8 2 8 6',
   logout: 'M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10',
+  penawaran: 'M5 3h10l4 4v14H5zM14 3v5h5M8 12h8M8 16h5M15.5 15.5l1.5 1.5 3-3',
 };
 const icon = (k) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${ICON[k]}"/></svg>`;
 const initials = (n) => String(n || '?').trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
 
-function layout(ctx, { title, active = '', body, inbox = 0, chat = 0, office = '', approvals = null }) {
+function layout(ctx, { title, active = '', body, inbox = 0, chat = 0, office = '', approvals = null, addons = {} }) {
   const u = ctx.user;
   const nav = (href, label, key, extra = '') =>
     `<a href="${href}" class="${active === key ? 'on' : ''}">${icon(key)}<span class="t">${label}</span>${extra}</a>`;
@@ -382,6 +483,7 @@ ${approvals != null ? nav('/persetujuan', 'Persetujuan', 'approvals', approvals 
 ${nav('/chat', 'Chat', 'chat', `<span class="count" data-chat-total${chat ? '' : ' hidden'}>${chat}</span>`)}
 ${nav('/data', 'Semua Data', 'data')}
 ${nav('/forms', 'Form &amp; Layanan', 'forms')}
+${addons.penawaran ? nav('/penawaran', 'Penawaran', 'penawaran') : ''}
 ${nav('/rekap', 'Rekap &amp; Laporan', 'rekap')}
 <div class="grp">Kelola</div>
 ${can(u, 'admin') ? nav('/users', 'Pengguna', 'users') : ''}

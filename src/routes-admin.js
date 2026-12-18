@@ -13,6 +13,8 @@ const A = require('./approval');
 const R = require('./report');
 const C = require('./charts');
 const routesReport = require('./routes-report');
+const addons = require('./addons');
+const { QUOTE_CSS } = require('./quote-print');
 const PT = require('./printtext');
 const TEMPLATES = require('./templates');
 const { buildXlsx } = require('./xlsx');
@@ -29,6 +31,7 @@ function build({ log, shutdownKey, onShutdown }) {
   app.get('/assets/app.css', (c) => c.send(200, ui.CSS, 'text/css; charset=utf-8'));
   app.get('/assets/app.js', (c) => c.send(200, ui.JS, 'text/javascript; charset=utf-8'));
   app.get('/assets/print.css', (c) => c.send(200, PRINT_CSS, 'text/css; charset=utf-8'));
+  app.get('/assets/quote.css', (c) => c.send(200, QUOTE_CSS, 'text/css; charset=utf-8'));
   app.get('/favicon.ico', (c) => c.send(204, ''));
 
   // ------------------------------------------------------------------ kontrol lokal (update / stop)
@@ -71,6 +74,7 @@ function build({ log, shutdownKey, onShutdown }) {
   const page = (c, title, active, body) => c.html(ui.layout(c, {
     title, active, body, inbox: inboxCount(), chat: chat.unreadTotal(c.user.id), office: db.getSetting('office_name', ''),
     approvals: A.showMenu(c.user) ? A.pendingCount(c.user) : null,
+    addons: { penawaran: addons.enabled('penawaran') },
   }));
   const formOr404 = (id) => {
     const f = F.getForm(id);
@@ -96,6 +100,8 @@ function build({ log, shutdownKey, onShutdown }) {
   require('./routes-update').register(app, { page, need, isLocal, log });
   // Laporan per form (src/routes-report.js) & persetujuan + delegasi (src/routes-approval.js)
   routesReport.register(app, { page });
+  // Add-on Penawaran (src/routes-quote.js, domain src/quotes.js, cetak src/quote-print.js)
+  require('./routes-quote').register(app, { page, need });
   const approvalRoutes = require('./routes-approval');
   approvalRoutes.register(app, { page, attempt });
 
@@ -744,6 +750,11 @@ ${host && !addrs.some((a) => a.address === host) ? `<option value="${esc(host)}"
 <div class="field"><label>Folder utama</label><input type="text" name="backup_dir" value="${esc(s.backup_dir || '')}" placeholder="${esc(backup.defaultDir())}"></div>
 <div class="field"><label>Folder kedua (flashdisk / folder jaringan, disarankan)</label><input type="text" name="backup_dir2" value="${esc(s.backup_dir2 || '')}" placeholder="mis. E:\\SIPA_Backup"></div></div>
 <button class="btn pri" type="submit">Simpan pengaturan</button></form>
+<div class="card"><h2>Add-on</h2><p class="small muted">Fitur tambahan. Edisi ${esc(addons.EDITION === 'open' ? 'Open (uji coba): semua add-on tersedia' : addons.EDITION)}.</p>
+${addons.list().map((a) => `<div class="addon"><div><b>${esc(a.name)}</b> ${a.enabled ? '<span class="badge b-tercatat">Aktif</span>' : '<span class="badge b-batal">Nonaktif</span>'}
+<div class="small muted">${esc(a.desc)}</div></div>${a.available ? `<form method="post" action="/settings/addon/${esc(a.key)}"><input type="hidden" name="on" value="${a.enabled ? '0' : '1'}">
+<button class="btn sm${a.enabled ? '' : ' pri'}" type="submit">${a.enabled ? 'Matikan' : 'Nyalakan'}</button></form>` : '<span class="small muted">Butuh lisensi</span>'}</div>`).join('')}
+<p class="small muted">Mematikan add-on hanya menyembunyikan menunya; data yang sudah ada tetap tersimpan.</p></div>
 ${isLocal(c.ip) ? `<div class="card"><h2>Update aplikasi</h2><p class="small muted">SIPA ${esc(VERSION)}. Update otomatis ${require('./update').autoEnabled() ? 'aktif' : 'nonaktif'}. Cek dan pasang versi baru (butuh internet di komputer ini).</p>
 <a class="btn" href="/update">Cek update</a></div>` : ''}
 ${isLocal(c.ip) ? `<div class="card"><h2>Server SIPA</h2>
@@ -753,6 +764,13 @@ Menutup jendela SIPA <b>tidak</b> mematikan server.</p>
 sampai SIPA dibuka lagi dari ikon SIPA di Desktop.</p>
 <form method="post" action="/server/stop" data-confirm="Matikan server SIPA? PC lain tidak bisa mengakses sampai SIPA dibuka lagi.">
 <button class="btn bad" type="submit">Matikan server</button></form></div>` : ''}`);
+  });
+  app.post('/settings/addon/:key', (c) => {
+    need(c, 'admin');
+    if (!addons.ADDONS[c.params.key]) throw new HttpError(404, 'Add-on tidak dikenal.');
+    const on = c.body.get('on') === '1';
+    addons.setEnabled(c.params.key, on, c.user.id, c.ip);
+    c.redirect('/settings', `Add-on ${addons.ADDONS[c.params.key].name} ${on ? 'dinyalakan' : 'dimatikan'}.`);
   });
   // Hanya admin, hanya dari komputer server itu sendiri
   app.post('/server/stop', (c) => {

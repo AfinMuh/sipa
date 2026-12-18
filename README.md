@@ -31,6 +31,16 @@ Yang dilakukan instalasi otomatis:
 
 Data: `%LOCALAPPDATA%\SIPA\data\sipa.db` · Backup harian: `Documents\SIPA_Backup` · Log: `%LOCALAPPDATA%\SIPA\data\sipa.log`
 
+### Penawaran (add-on)
+
+Menu **Penawaran** membuat surat penawaran bernomor dengan format yang bisa diatur sendiri (edisi open: aktif untuk uji; bisa dimatikan di Pengaturan → Add-on).
+
+- **Penanda tangan:** nama, jabatan, tulisan di atas ttd ("Hormat kami,", "Mengetahui,"), **level**, gambar ttd/cap opsional.
+- **Format surat:** nomor (`{NO}/{KODE}/{ROMAWI}/{THN}`), kop (kop kantor / logo + teks / gambar kop penuh / tanpa), isi template dengan isian `{{kode}}`, tabel barang/jasa + pajak, penutup, catatan kaki, ttd bawaan.
+- **Isi template:** `**tebal**`, Tab = rata kolom, `>> ` rata kanan, `^^ ` rata tengah. Isian bawaan: `{{nomor}}`, `{{tanggal}}`, `{{tabel_item}}`, `{{subtotal}}`, `{{pajak}}`, `{{total}}`, `{{terbilang}}`, `{{kantor}}`.
+- **Posisi tanda tangan** mengikuti level: terendah di kanan atas, lalu kiri atas, kanan bawah, kiri bawah; jumlah ganjil, yang tertinggi di tengah bawah. Level dan ttd bisa diubah per surat.
+- Surat yang terbit tidak berubah walau format diubah. Tidak ada hapus: surat salah dibatalkan dengan alasan, nomor tetap terpakai.
+
 ### Persetujuan & laporan
 
 - **Form ber-persetujuan:** di Ubah form → Persetujuan pilih *Butuh persetujuan* dan penyetujunya. Data menunggu di menu **Persetujuan**; nomor resmi keluar setelah disetujui.
